@@ -41,11 +41,11 @@ else
 fi
 
 # ── Primitives ─────────────────────────────────────────────────────────────
-pad()  { local s="$1"; printf '%s%*s' "$s" $(( W - ${#s} )) ""; }
+pad_cell() { local s="${1-}"; printf '%s%*s' "$s" $(( W - ${#s} )) ""; }
 top()  { printf '%s╭%s╮%s\n' "$C" "$(printf '─%.0s' $(seq 1 $((W + 2))))" "$R"; }
 mid()  { printf '%s├%s┤%s\n' "$C" "$(printf '─%.0s' $(seq 1 $((W + 2))))" "$R"; }
 bot()  { printf '%s╰%s╯%s\n' "$C" "$(printf '─%.0s' $(seq 1 $((W + 2))))" "$R"; }
-row()  { printf '%s│%s %s %s│%s\n' "$C" "$R" "$(pad "$1")" "$C" "$R"; }
+row()  { printf '%s│%s %s %s│%s\n' "$C" "$R" "$(pad_cell "${1-}")" "$C" "$R"; }
 rowc() { local t="$1" left=$(( (W - ${#1}) / 2 )); printf '%s│%s%*s%s%*s%s│%s\n' \
            "$C" "$R" $((left + 1)) "" "$t" $((W - left - ${#1} + 1)) "" "$C" "$R"; }
 rule() { printf '%s%s%s\n' "$D" "$(printf '─%.0s' $(seq 1 $((W + 4))))" "$R"; }
@@ -219,12 +219,16 @@ run_auto() {
   rule
   row_plain "STEP 2 / 2 — Applying: zwnj → emoji → blank-lines → comments"
   rule
-  local start; start=$(date +%s)
-  run_tk all "$path" -v || true
-  local rc=$?
+  local start rc=0
+  start=$(date +%s)
+  run_tk all "$path" -v || rc=$?
   blank
-  ok "Done in $(( $(date +%s) - start ))s — no backup files created"
-  return $rc
+  if [ "$rc" -eq 0 ]; then
+    ok "Done in $(( $(date +%s) - start ))s — no backup files created"
+  else
+    err "Failed (exit $rc) after $(( $(date +%s) - start ))s — some files may be unchanged"
+  fi
+  return "$rc"
 }
 
 row_plain() { printf '%s%s%s\n' "$B" "$1" "$R"; }
@@ -242,11 +246,16 @@ run_auto_with() {
   warn "Applying for real — NO .bak copies will be created."
   row_plain "STEP 2 / 2 — Applying: zwnj → emoji → blank-lines → comments"
   rule
-  local start rc=0; start=$(date +%s)
+  local start rc=0
+  start=$(date +%s)
   run_tk all "$path" -v || rc=$?
   blank
-  ok "Done in $(( $(date +%s) - start ))s — no backup files created"
-  return $rc
+  if [ "$rc" -eq 0 ]; then
+    ok "Done in $(( $(date +%s) - start ))s — no backup files created"
+  else
+    err "Failed (exit $rc) after $(( $(date +%s) - start ))s — some files may be unchanged"
+  fi
+  return "$rc"
 }
 
 # ── Individual tools ───────────────────────────────────────────────────────
@@ -277,14 +286,23 @@ run_tui() {
 }
 
 # ── Menu ───────────────────────────────────────────────────────────────────
-# pad label to N visible columns (works even when the locale counts bytes)
-pad() {
-  local txt="$1" width="$2" len=${#1}
-  printf '%s' "$txt"
-  while [ "$len" -lt "$width" ]; do printf ' '; len=$((len + 1)); done
+# Pad a menu label to N visible columns (locale-independent: never counts bytes).
+# NOTE: the banner uses its own pad/row helpers above; this one must keep a
+# distinct name, otherwise the later definition silently breaks the banner.
+pad_menu() {
+  local text="${1-}" width="${2-}" len
+  len=${#text}
+  printf '%s' "$text"
+  while [ "$len" -lt "$width" ]; do
+    printf ' '
+    len=$((len + 1))
+  done
 }
 
-menu_item() { printf '  %s%-3s%s %s %s%s%s\n' "$B" "${1:-}" "$R" "$(pad "${2:-}" 33)" "$D" "${3:-}" "$R"; }
+menu_item() {
+  printf '  %s%-3s%s %s %s%s%s\n' \
+    "$B" "${1-}" "$R" "$(pad_menu "${2-}" 33)" "$D" "${3-}" "$R"
+}
 
 menu() {
   ensure_python || return 1
