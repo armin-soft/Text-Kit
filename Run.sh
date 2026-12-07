@@ -24,8 +24,10 @@ VENV="$HERE/.venv"
 PY="$VENV/bin/python"
 PIP="$VENV/bin/pip"
 TK="$VENV/bin/textkit"
+REQ="$HERE/Requirements.txt"      # single source of dependencies
+STAMP="$VENV/.requirements.stamp"   # last-installed copy of Requirements.txt
 MIN_MAJOR=3
-MIN_MINOR=13
+MIN_MINOR=11
 W=62                      # inner content width of every box
 
 # ── Palette ────────────────────────────────────────────────────────────────
@@ -87,7 +89,7 @@ banner() {
 # ── Python discovery ───────────────────────────────────────────────────────
 find_python() {
   local c
-  for c in python3.14 python3.13 python3 python; do
+  for c in python3.14 python3.13 python3.12 python3.11 python3 python; do
     command -v "$c" >/dev/null 2>&1 || continue
     if "$c" -c "import sys; sys.exit(0 if sys.version_info >= ($MIN_MAJOR,$MIN_MINOR) else 1)" 2>/dev/null; then
       printf '%s' "$c"; return 0
@@ -102,8 +104,8 @@ ensure_python() {
     return 0
   fi
   err "Python ${MIN_MAJOR}.${MIN_MINOR}+ not found."
-  say "   macOS        : brew install python@3.13"
-  say "   Ubuntu/Debian: sudo apt install python3.13 python3.13-venv"
+  say "   macOS        : brew install python@3.11"
+  say "   Ubuntu/Debian: sudo apt install python3.11 python3.11-venv"
   say "   Windows      : https://www.python.org/downloads/"
   return 1
 }
@@ -123,7 +125,21 @@ spin() {                      # spin "message" command...
   return $rc
 }
 
-# ── Install / repair ───────────────────────────────────────────────────────
+# ── Install / repair / auto-update ─────────────────────────────────────────
+reqs_stale() { [ ! -f "$STAMP" ] || ! cmp -s "$REQ" "$STAMP"; }
+
+install_deps() {
+  info_ "Installing dependencies (Requirements.txt: typer · rich · textual · regex · charset-normalizer)…"
+  "$PIP" install -q --disable-pip-version-check --upgrade pip >/dev/null 2>&1 || true
+  if ! spin "Installing packages" "$PIP" install -q --disable-pip-version-check -r "$REQ" -e "$HERE" >/dev/null 2>&1; then
+    err "Installation failed. Re-run manually to see details:"
+    say "   $PIP install -r \"$REQ\" -e \"$HERE\""
+    return 1
+  fi
+  cp "$REQ" "$STAMP" 2>/dev/null || true
+  ok "Dependencies installed"
+}
+
 setup() {
   ensure_python || return 1
   if [ ! -x "$PY" ]; then
@@ -132,22 +148,25 @@ setup() {
       err "Could not create the virtual environment (is python3-venv installed?)"; return 1; }
   fi
   ok "Virtual environment: $VENV"
-
-  info_ "Installing dependencies (typer · rich · textual · regex · charset-normalizer)…"
-  "$PIP" install -q --disable-pip-version-check --upgrade pip >/dev/null 2>&1 || true
-  if ! spin "Installing packages" "$PIP" install -q --disable-pip-version-check -e "$HERE" >/dev/null 2>&1; then
-    err "Installation failed. Re-run manually to see details:"
-    say "   $PIP install -e \"$HERE\""
-    return 1
-  fi
-  ok "Dependencies installed"
+  install_deps || return 1
   ok "Ready — launch with ./Run.sh"
 }
 
 ensure_ready() {
-  [ -x "$TK" ] && return 0
-  warn "First run — a one-time installation is required"
-  setup
+  if [ ! -x "$TK" ]; then
+    warn "First run — a one-time installation is required"
+    setup || exit 1
+    return 0
+  fi
+  # Auto-update: if Requirements.txt changed since the last install, refresh.
+  if reqs_stale; then
+    info_ "Requirements.txt changed — updating dependencies…"
+    if install_deps; then
+      ok "Dependencies updated"
+    else
+      warn "Auto-update failed — continuing with the existing environment"
+    fi
+  fi
 }
 
 run_tk() { ensure_ready || exit 1; "$TK" "$@"; }
@@ -321,7 +340,7 @@ menu() {
     menu_item "[8]"  "Source comments"                   "22 language families"
     row_plain "  ── Workspace ───────────────────────────────────────────────"
     menu_item "[9]"  "Full-screen interface (TUI)"       "browse, preview, run"
-    menu_item "[t]"  "Test suite"                       "539 tests"
+    menu_item "[t]"  "Test suite"                       "pytest"
     menu_item "[c]"  "Clean / uninstall"                 "remove .venv"
     menu_item "[0]"  "Exit"
     rule

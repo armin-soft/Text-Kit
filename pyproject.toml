@@ -7,31 +7,20 @@ name = "textkit"
 version = "13.1.0"
 description = "TextKit — ابزارهای مدرن پاک‌سازی متن و کد (ZWNJ، ایموجی، خط خالی، کامنت)"
 readme = "README.md"
-requires-python = ">=3.13"
+requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [{ name = "TextKit" }]
 keywords = ["text", "cleanup", "zwnj", "emoji", "comments", "rich", "textual", "tui"]
 classifiers = [
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: 3.14",
   "Environment :: Console",
   "Typing :: Typed",
 ]
-dependencies = [
-  "typer>=0.16",
-  "rich>=13.9",
-  "textual>=1.0",
-  "charset-normalizer>=3.4",
-  "regex>=2024.11",
-]
-
-[project.optional-dependencies]
-dev = [
-  "pytest>=8.3",
-  "pytest-asyncio>=0.24",
-  "ruff>=0.9",
-  "mypy>=1.14",
-]
+# وابستگی‌ها در Requirements.txt تعریف می‌شوند (منبع واحد حقیقت).
+# نصب:  pip install -r Requirements.txt -e .
 
 [project.scripts]
 textkit = "TextKit.Cli:app"
@@ -40,11 +29,20 @@ textkit = "TextKit.Cli:app"
 packages = ["TextKit"]
 
 [tool.hatch.build.targets.sdist]
-include = ["TextKit", "Tests", "Compat", "README.md", "pyproject.toml", "Run.sh", "textkit.py"]
+include = [
+  "TextKit",
+  "Tests",
+  "Compat",
+  "README.md",
+  "pyproject.toml",
+  "Requirements.txt",
+  "Run.py",
+  "Run.sh",
+]
 
 [tool.ruff]
 line-length = 100
-target-version = "py313"
+target-version = "py311"
 src = ["."]
 
 [tool.ruff.lint]
@@ -56,7 +54,7 @@ ignore = ["E501", "RUF001", "RUF002", "RUF003"]
 "Compat/*.py" = ["E402", "RUF100"]
 
 [tool.mypy]
-python_version = "3.13"
+python_version = "3.11"
 strict = true
 warn_unused_ignores = true
 files = ["TextKit"]

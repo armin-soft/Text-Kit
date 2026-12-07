@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# محیط مجازی (ساخته‌شده توسط Run.py / Run.sh)
+.venv/
+venv/
+
+# ابزارها
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# پشتیبان‌های ساخته‌شده توسط خود TextKit
+*.bak

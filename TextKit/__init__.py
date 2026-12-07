@@ -1,8 +1,7 @@
 """TextKit — بستهٔ اصلی.
 
-برای اینکه هم `import TextKit` و هم `import textkit` کار کند، هنگام نصب
-نام بسته با --config-settings تغییر می‌کند؛ اما سازگاری ساده‌تر: ماژول
-هم‌نام `textkit` در همین پوشه به این بسته اشاره می‌کند.
+نام بسته `TextKit` است (بدون خط تیره) تا `import TextKit` در پایتون کار کند؛
+نام توزیع در PyPI/pip برابر `textkit` است و دستور اجرایی آن `textkit` می‌باشد.
 """
 
 from __future__ import annotations

@@ -22,7 +22,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 VENV = HERE / ".venv"
-MIN = (3, 13)
+REQ = HERE / "Requirements.txt"
+STAMP = VENV / ".requirements.stamp"
+MIN = (3, 11)
 
 RULE = "─" * 66
 BOLD, DIM, RESET = "\033[1m", "\033[2m", "\033[0m"
@@ -115,18 +117,27 @@ def setup() -> int:
         if run([sys.executable, "-m", "venv", str(VENV)]) != 0:
             err("Could not create the virtual environment")
             return 1
-    print("• Installing dependencies (typer · rich · textual · regex · charset-normalizer)…")
+    print("• Installing dependencies (Requirements.txt: typer · rich · textual · regex · charset-normalizer)…")
     pip = str(_bin("pip"))
     subprocess.call([pip, "install", "-q", "--upgrade", "pip"])
-    if run([pip, "install", "-q", "-e", str(HERE)]) != 0:
+    if run([pip, "install", "-q", "-r", str(REQ), "-e", str(HERE)]) != 0:
         err("Dependency installation failed")
         return 1
+    shutil.copyfile(REQ, STAMP)
     ok("Ready — launch with: python Run.py")
     return 0
 
 
 def ensure() -> bool:
     if _bin("textkit").exists():
+        try:
+            stale = not STAMP.exists() or STAMP.read_bytes() != REQ.read_bytes()
+        except OSError:
+            stale = False
+        if stale:
+            print("• Requirements.txt changed — updating dependencies…")
+            if setup() != 0:
+                warn("Auto-update failed — continuing with the existing environment")
         return True
     warn("First run — a one-time installation is required")
     return setup() == 0
