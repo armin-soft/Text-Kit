@@ -1,7 +1,7 @@
 # TextKit 13.1 — وابستگی‌های اجرایی (Runtime)
 # نصب:  pip install -r Requirements.txt
 # یا همه‌باهم:  pip install -r Requirements.txt -e .
-# (اجرای Run.sh یا Run.py همین کار را خودکار انجام می‌دهد)
+# (اجرای Run.py همین کار را خودکار انجام می‌دهد)
 
 typer>=0.16
 rich>=13.9

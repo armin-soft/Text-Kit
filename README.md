@@ -26,8 +26,7 @@ pip install pytest pytest-asyncio ruff mypy
 
 ```bash
 # منوی تعاملی (همه‌چیز از اینجا)
-python Run.py            # ویندوز و همه سیستم‌ها
-./Run.sh                 # لینوکس / مک
+python Run.py            # همه سیستم‌ها (ویندوز / لینوکس / مک)
 
 # دستور مستقیم
 textkit --help

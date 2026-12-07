@@ -37,7 +37,6 @@ include = [
   "pyproject.toml",
   "Requirements.txt",
   "Run.py",
-  "Run.sh",
 ]
 
 [tool.ruff]
