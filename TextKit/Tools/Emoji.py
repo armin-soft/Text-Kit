@@ -5,6 +5,9 @@
 (`\\p{Extended_Pictographic}`، `\\p{Regional_Indicator}`) و متن بر اساس
 «خوشه گرافیمی» (`\\X`) پیمایش می‌شود؛ بنابراین توالی‌های ZWJ، اصلاح‌گر رنگ پوست،
 پرچم‌ها و keycap‌ها همگی یک واحد در نظر گرفته می‌شوند.
+
+رفتار: فاصلهٔ تکی اطراف ایموجی بخشی از نگارش درست است و حفظ می‌شود (مثل
+«سلام 😀 دنیا» در کپشن‌های فارسی)؛ فقط دو فاصله یا بیشتر به یک فاصله جمع می‌شوند.
 """
 
 from __future__ import annotations
@@ -27,7 +30,7 @@ WHITESPACE_RUN = regex.compile(r"[ \t]+")
 class EmojiSpacingTool(Tool):
     name = "emoji"
     title = "اصلاح فاصله ایموجی"
-    description = "فاصله‌های اضافی قبل/بعد ایموجی را حذف می‌کند"
+    description = "فاصله‌های اضافی (۲+) اطراف ایموجی را به یک فاصله تبدیل می‌کند"
 
     def __init__(self, config: Config | None = None) -> None:
         super().__init__(config)
@@ -47,22 +50,38 @@ class EmojiSpacingTool(Tool):
 
         keep: list[str] = []
         changes = 0
-        for index, item in enumerate(graphemes):
-            is_space = bool(WHITESPACE_RUN.fullmatch(item))
-            if not is_space:
-                keep.append(item)
+        i, count = 0, len(graphemes)
+        while i < count:
+            if not WHITESPACE_RUN.fullmatch(graphemes[i]):
+                keep.append(graphemes[i])
+                i += 1
                 continue
 
-            previous_emoji = flags[index - 1] if index > 0 else False
-            following_emoji = flags[index + 1] if index + 1 < len(flags) else False
-            has_prev = index > 0 and bool(graphemes[index - 1].strip())
-            has_next = index + 1 < len(graphemes) and bool(graphemes[index + 1].strip())
+            # کل رشتهٔ فاصله/تب پشت‌سرهم را یک‌جا پردازش می‌کنیم
+            j = i
+            while j < count and WHITESPACE_RUN.fullmatch(graphemes[j]):
+                j += 1
 
-            # فاصله فقط وقتی حذف می‌شود که یک طرفش ایموجی و طرف دیگرش محتوا باشد
-            if (previous_emoji or following_emoji) and has_prev and has_next:
-                changes += 1
-                continue
-            keep.append(item)
+            left = graphemes[i - 1] if i > 0 else ""
+            right = graphemes[j] if j < count else ""
+            touches_emoji = (i > 0 and flags[i - 1] and bool(left.strip())) or (
+                j < count and flags[j] and bool(right.strip())
+            )
+            has_content_both_sides = (
+                i > 0 and bool(left.strip()) and j < count and bool(right.strip())
+            )
+
+            if touches_emoji and has_content_both_sides:
+                if j - i > 1:
+                    # فقط فاصله‌های «اضافی»: دو فاصله یا بیشتر → یک فاصله
+                    keep.append(" ")
+                    changes += 1
+                else:
+                    # فاصلهٔ تکی نگارش درست است — دست‌نخورده
+                    keep.append(graphemes[i])
+            else:
+                keep.extend(graphemes[i:j])
+            i = j
 
         return "".join(keep), changes
 

@@ -109,7 +109,14 @@ def main_callback() -> None:
 @app.command("zwnj")
 def zwnj_cmd(
     roots: Annotated[list[Path] | None, typer.Argument(help=ROOT_HELP)] = None,
-    mode: Annotated[ZwnjMode, typer.Option("--mode", "-m", help="نحوه جایگزینی")] = ZwnjMode.SPACE,
+    mode: Annotated[
+        ZwnjMode,
+        typer.Option(
+            "--mode",
+            "-m",
+            help="preserve (پیش‌فرض): فقط نویسه‌های نامرئی · space/remove/narrow: تبدیل نیم‌فاصله",
+        ),
+    ] = ZwnjMode.PRESERVE,
     dry_run: Annotated[bool, typer.Option("--dry-run", "-n", help="فقط نمایش، بدون نوشتن")] = False,
     backup: Annotated[bool, typer.Option("--backup", "-b", help="ساخت نسخه پشتیبان .bak")] = False,
     verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False,
@@ -119,7 +126,7 @@ def zwnj_cmd(
     json_out: Annotated[bool, typer.Option("--json", help="خروجی JSON ماشین‌خوان")] = False,
     quiet: Annotated[bool, typer.Option("--quiet", "-q")] = False,
 ) -> None:
-    """حذف نیم‌فاصله و فاصله‌های نامرئی."""
+    """پاک‌سازی نویسه‌های نامرئی؛ نیم‌فاصلهٔ فارسی حفظ می‌شود (تبدیل نیم‌فاصله: --mode space)."""
     targets = roots or [Path.cwd()]
     config = _build_config(
         targets,

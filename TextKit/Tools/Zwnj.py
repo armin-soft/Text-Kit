@@ -1,10 +1,12 @@
-"""حذف/جایگزینی نویسه‌های نیم‌فاصله و فاصله‌های نامرئی.
+"""پاک‌سازی نویسه‌های نامرئی و مدیریت اختیاری نیم‌فاصله.
 
-نسخه ۱۲ فقط ZWNJ را با فاصله جایگزین می‌کرد. این نسخه:
-* جهت جایگزینی را قابل انتخاب می‌کند (فاصله / حذف / باریک).
-* فاصله‌های نامرئی دیگر (U+200B, U+200E, U+200F, U+FEFF داخلی) را هم مدیریت می‌کند.
-* ZWNJهای پشت‌سرهم را یک‌جا پردازش می‌کند تا متن بدشکل نشود.
-* تورفتگی و فاصله‌های دیگر فایل را هرگز تغییر نمی‌دهد.
+* حالت PRESERVE (پیش‌فرض): نویسه‌های نامرئی و کنترلی (ZWSP، LRM/RLM،
+  Word-Joiner، BOM داخلی) حذف می‌شوند و نیم‌فاصلهٔ فارسی (U+200C) — که بخشی از
+  نگارش درست است («می‌کند») — دست‌نخورده می‌ماند.
+* حالت‌های SPACE/REMOVE/NARROW اختیاری‌اند: تبدیل نیم‌فاصله به فاصله/حذف/
+  فاصلهٔ باریک، برای خطوط پردازشی خاص (سامانه‌هایی که ZWNJ را پشتیبانی نمی‌کنند).
+* ZWNJهای پشت‌سرهم یک‌جا پردازش می‌شوند تا متن بدشکل نشود.
+* تورفتگی و فاصله‌های دیگر فایل هرگز تغییر نمی‌کند.
 """
 
 from __future__ import annotations
@@ -24,14 +26,17 @@ RLM = "\u200f"
 WORD_JOINER = "\u2060"
 BOM = "\ufeff"
 NARROW_SPACE = "\u202f"
+
 # Each match also absorbs *one* adjacent space/tab on either side, so a ZWNJ that
 # already sits next to a space never produces a double space. Deeper whitespace
 # (code indentation) is never touched.
 _ZWNJ_PATTERN = re.compile(rf"([ \t]?){ZWNJ}+([ \t]?)")
-_PURE_INVISIBLE = re.compile(f"[{ZWJ}{ZWSP}{WORD_JOINER}{LRM}{RLM}{BOM}]")
+# نکته: ZWJ عمداً در این مجموعه نیست — حذفش توالی‌های ایموجی (مثل 👨‍👩‍👧) را می‌شکند.
+_PURE_INVISIBLE = re.compile(f"[{ZWSP}{WORD_JOINER}{LRM}{RLM}{BOM}]")
 
 
 class ZwnjMode(StrEnum):
+    PRESERVE = "preserve"  # پیش‌فرض: نیم‌فاصلهٔ فارسی دست‌نخورده
     SPACE = "space"
     REMOVE = "remove"
     NARROW = "narrow"
@@ -39,10 +44,10 @@ class ZwnjMode(StrEnum):
 
 class ZwnjTool(Tool):
     name = "zwnj"
-    title = "حذف نیم‌فاصله"
-    description = "ZWNJ و فاصله‌های نامرئی را به فاصله/حذف/فاصله باریک تبدیل می‌کند"
+    title = "پاک‌سازی نویسه‌های نامرئی"
+    description = "نویسه‌های نامرئی را حذف می‌کند؛ نیم‌فاصلهٔ فارسی (ZWNJ) را حفظ می‌کند"
 
-    def __init__(self, config: Config | None = None, *, mode: ZwnjMode = ZwnjMode.SPACE) -> None:
+    def __init__(self, config: Config | None = None, *, mode: ZwnjMode = ZwnjMode.PRESERVE) -> None:
         super().__init__(config)
         self.mode = mode
 
@@ -59,13 +64,15 @@ class ZwnjTool(Tool):
         return " " if self.mode is ZwnjMode.SPACE else NARROW_SPACE
 
     def transform(self, text: str, path: Path | None = None) -> TransformResult:
-        # ۱) نیم‌فاصله: رفتار وابسته به حالت
-        #    هیچ فاصله/تورفتگی دیگری در فایل دست‌کاری نمی‌شود.
-        found = text.count(ZWNJ)
-        if found:
-            text = _ZWNJ_PATTERN.sub(self._replacement, text)
+        # ۱) نیم‌فاصله: فقط در حالت‌های صریح (SPACE/REMOVE/NARROW)
+        #    حالت پیش‌فرض PRESERVE نیم‌فاصلهٔ فارسی را دست‌نخورده نگه می‌دارد.
+        found = 0
+        if self.mode is not ZwnjMode.PRESERVE:
+            found = text.count(ZWNJ)
+            if found:
+                text = _ZWNJ_PATTERN.sub(self._replacement, text)
 
-        # ۲) چسباننده‌ها و فاصله‌های نامرئی و نشانه‌های جهت: فقط حذف می‌شوند
+        # ۲) فاصله‌های نامرئی و نشانه‌های جهت: فقط حذف می‌شوند
         removed = len(_PURE_INVISIBLE.findall(text))
         if removed:
             text = _PURE_INVISIBLE.sub("", text)

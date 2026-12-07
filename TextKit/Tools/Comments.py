@@ -9,6 +9,8 @@
 * شبیه‌سازی رشته‌ها: `"`, `'`, `` ` ``, triple-quote، escape، template `${}`،
   رشته‌های خام و f-string.
 * `#!` (shebang) و کوکی کدگذاری پایتون هرگز حذف نمی‌شوند.
+* پوسته (bash/sh/zsh/…): `#` تنها وقتی کامنت است که «آغازگر واژه» باشد؛
+  `${#var}`، `$#`، `${var#pat}` و بدنهٔ heredoc هرگز کامنت حساب نمی‌شوند.
 """
 
 from __future__ import annotations
@@ -49,6 +51,7 @@ C_STYLE = LangSpec(
     "C/C++/JS", line_tokens=("//",), block_tokens=(("/*", "*/"),), strings=('"', "'", "`")
 )
 HASH = LangSpec("Hash(#)", hash_is_comment=True, strings=('"', "'"))
+SHELL = LangSpec("Shell", hash_is_comment=True, strings=('"', "'"), keep_shebang=True)
 HTML = LangSpec("HTML", block_tokens=(("<!--", "-->"),), strings=('"', "'"))
 CSS = LangSpec("CSS", block_tokens=(("/*", "*/"),), strings=('"', "'"))
 LUA = LangSpec("Lua", line_tokens=("--",), block_tokens=(("--[[", "]]"),), strings=('"', "'"))
@@ -139,12 +142,6 @@ for _suffixes, _spec in (
             ".pm",
             ".r",
             ".jl",
-            ".sh",
-            ".bash",
-            ".zsh",
-            ".fish",
-            ".ksh",
-            ".csh",
             ".ahk",
             ".cmake",
             ".yaml",
@@ -200,6 +197,21 @@ for _suffixes, _spec in (
             ".pod",
         ),
         HASH,
+    ),
+    (
+        (
+            ".sh",
+            ".bash",
+            ".zsh",
+            ".ksh",
+            ".fish",
+            ".csh",
+            ".shell",
+            ".ash",
+            ".dash",
+            ".bats",
+        ),
+        SHELL,
     ),
     (
         (
@@ -277,9 +289,12 @@ _LANG_BY_NAME: dict[str, LangSpec] = {
     "containerfile": HASH,
     "makefile": HASH,
     "gnumakefile": HASH,
-    ".bashrc": HASH,
-    ".zshrc": HASH,
-    ".profile": HASH,
+    ".bashrc": SHELL,
+    ".bash_profile": SHELL,
+    ".zshrc": SHELL,
+    ".zshenv": SHELL,
+    ".zprofile": SHELL,
+    ".profile": SHELL,
     ".editorconfig": HASH,
     "cmake": HASH,
     "rakefile": HASH,
@@ -299,8 +314,191 @@ def spec_for(path: Path) -> LangSpec | None:
     return _LANG_BY_SUFFIX.get(path.suffix.lower())
 
 
+def _find_comment_spans_shell(text: str) -> list[Span]:
+    """اسکنر مخصوص پوسته.
+
+    در پوسته، `#` تنها وقتی کامنت است که آغازگر یک واژه باشد: ابتدای خط یا
+    بعد از فاصله/تب/`;`/`|`/`&`/`(`/`)`. بنابراین `$#` و `${#var}` کامنت نیستند
+    و `${…}` همیشه تا `}` تطبیقی لفظی است (`${var#pat}` امن می‌ماند). نقل‌قولهای
+    تکی/دوتایی، `` ` `` و `$(( ))` به‌صورت لفظی پیمایش می‌شوند و بدنهٔ heredoc
+    (تا خط terminator) کلاً دست‌نخورده است.
+    """
+    spans: list[Span] = []
+    stack: list[str] = []             # "'", '"', "${", "$(", "("
+    pending_heredocs: list[str] = []  # terminatorهایی که از خط بعدی منتظرند
+    active_heredoc: str | None = None
+    prev = ""                         # آخرین نویسهٔ زمینهٔ عادی در این خط ("" = ابتدای خط)
+    i, n = 0, len(text)
+
+    while i < n:
+        ch = text[i]
+        top = stack[-1] if stack else ""
+
+        # ── بدنهٔ heredoc: همه‌چیز لفظی تا خط terminator ──
+        if active_heredoc is not None:
+            line_end = text.find("\n", i)
+            line = text[i:] if line_end == -1 else text[i:line_end]
+            candidate = line.rstrip("\r")
+            if candidate == active_heredoc or candidate.lstrip("\t") == active_heredoc:
+                active_heredoc = pending_heredocs.pop(0) if pending_heredocs else None
+            i = n if line_end == -1 else line_end + 1
+            prev = ""
+            continue
+
+        # ── نقل‌قول تکی: همه‌چیز لفظی تا `'` (حتی newline) ──
+        if top == "'":
+            if ch == "'":
+                stack.pop()
+                prev = ch
+            i += 1
+            continue
+
+        # ── نقل‌قول دوتایی ──
+        if top == '"':
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == '"':
+                stack.pop()
+                prev = ch
+                i += 1
+                continue
+            if text.startswith(("${", "$("), i):
+                stack.append(text[i : i + 2])
+                i += 2
+                continue
+            if ch == "`":
+                stack.append("`")
+                i += 1
+                continue
+            prev = "" if ch == "\n" else ch
+            i += 1
+            continue
+
+        # ── backtick: لفظی تا backtick بسته (کامنت را حذف نمی‌کنیم: محافظه‌کارانه) ──
+        if top == "`":
+            if ch == "`":
+                stack.pop()
+                prev = ch
+            i += 1
+            continue
+
+        # ── زمینهٔ عادی (stack خالی یا "${"/"$(" یا "(") ──
+        if ch == "\\":
+            nxt = text[i + 1] if i + 1 < n else ""
+            prev = "" if nxt in ("", "\n") else nxt
+            i += 2
+            continue
+        if ch == "\n":
+            prev = ""
+            i += 1
+            if pending_heredocs and active_heredoc is None:
+                active_heredoc = pending_heredocs.pop(0)
+            continue
+
+        if ch == "#" and top != "${" and prev in ("", " ", "\t", ";", "|", "&", "(", ")"):
+            line_end = text.find("\n", i)
+            end = n if line_end == -1 else line_end
+            spans.append((i, end))
+            i = end
+            prev = ""
+            continue
+
+        if ch == "'":
+            stack.append("'")
+            i += 1
+            continue
+        if ch == '"':
+            stack.append('"')
+            i += 1
+            continue
+        if ch == "`":
+            stack.append("`")
+            i += 1
+            continue
+
+        if text.startswith("$((", i):
+            # محاسبات $(( )): کل آن لفظی است (# و << داخلش معنای کامنت/heredoc ندارند)
+            depth = 2
+            j = i + 3
+            while j < n and depth:
+                if text[j] == "(":
+                    depth += 1
+                elif text[j] == ")":
+                    depth -= 1
+                j += 1
+            i = j
+            prev = ")"
+            continue
+
+        if text.startswith(("${", "$("), i):
+            stack.append(text[i : i + 2])
+            i += 2
+            continue
+
+        if ch == "$":
+            prev = "$"
+            i += 1
+            continue
+
+        if ch == "(":
+            stack.append("(")
+            prev = "("
+            i += 1
+            continue
+        if ch == ")" and top in ("(", "$("):
+            stack.pop()
+            prev = ")"
+            i += 1
+            continue
+        if ch == "}" and top == "${":
+            stack.pop()
+            prev = "}"
+            i += 1
+            continue
+
+        if ch == "<" and top in ("", "$(") and text.startswith("<<", i):
+            if text.startswith("<<<", i):  # herestring، نه heredoc
+                prev = "<"
+                i += 3
+                continue
+            j = i + 2
+            if j < n and text[j] == "-":
+                j += 1
+            while j < n and text[j] in " \t":
+                j += 1
+            term = ""
+            if j < n and text[j] in "'\"\\":  # نقل‌قول دور delimiter
+                close = text.find(text[j], j + 1)
+                if close != -1:
+                    term = text[j + 1 : close]
+                    i = close + 1
+                    prev = text[j]
+            else:
+                k = j
+                while k < n and (text[k].isalnum() or text[k] in "_.-"):
+                    k += 1
+                if k > j:
+                    term = text[j:k]
+                    i = k
+                    prev = text[k - 1]
+            if term:
+                pending_heredocs.append(term)
+                continue
+            prev = "<"
+            i += 2
+            continue
+
+        prev = ch
+        i += 1
+
+    return spans
+
+
 def find_comment_spans(text: str, spec: LangSpec) -> list[Span]:
     """بازه‌های کامنت را پیدا می‌کند و رشته‌ها را نادیده می‌گیرد."""
+    if spec is SHELL:
+        return _find_comment_spans_shell(text)
     spans: list[Span] = []
     i, n = 0, len(text)
 
@@ -667,6 +865,7 @@ def supported_languages() -> list[str]:
 __all__ = [
     "CommentMode",
     "CommentTool",
+    "SHELL",
     "LangSpec",
     "apply_spans",
     "find_comment_spans",

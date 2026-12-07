@@ -95,7 +95,7 @@ def menu_text() -> str:
   {_color("[3]", CYAN)} RUN ALL TOOLS — no backup       automatic, in place
   {_color("[4]", CYAN)} RUN ALL TOOLS — with .bak       asks dry-run first
   {_color("── Single tools " + "─" * 50, DIM)}
-  {_color("[5]", CYAN)} ZWNJ / invisible characters     half-space cleanup
+  {_color("[5]", CYAN)} Invisible chars (keeps ZWNJ)    invisible junk cleanup
   {_color("[6]", CYAN)} Emoji spacing                   remove stray spaces
   {_color("[7]", CYAN)} Extra blank lines               keeps code fences
   {_color("[8]", CYAN)} Source comments                 22 language families

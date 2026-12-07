@@ -334,7 +334,7 @@ menu() {
     menu_item "[3]"  "RUN ALL TOOLS - no backup"         "automatic, in place"
     menu_item "[4]"  "RUN ALL TOOLS + .bak backup"         "asks dry-run first"
     row_plain "  ── Single tools ────────────────────────────────────────────"
-    menu_item "[5]"  "ZWNJ / invisible characters"       "half-space cleanup"
+    menu_item "[5]"  "Invisible chars (keeps ZWNJ)"      "invisible junk cleanup"
     menu_item "[6]"  "Emoji spacing"                     "remove stray spaces"
     menu_item "[7]"  "Extra blank lines"                 "keeps code fences"
     menu_item "[8]"  "Source comments"                   "22 language families"

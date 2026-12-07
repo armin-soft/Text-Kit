@@ -15,4 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from TextKit.Cli import app  # noqa: E402
 
 if __name__ == "__main__":
-    app(args=["zwnj", *sys.argv[1:]])
+    args = sys.argv[1:]
+    if not any(arg in ("--mode", "-m") for arg in args):
+        args = ["--mode", "space", *args]  # حفظ رفتار نسخهٔ ۱۲ برای اسکریپت‌های قدیمی
+    app(args=["zwnj", *args])

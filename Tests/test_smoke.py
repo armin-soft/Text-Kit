@@ -11,9 +11,9 @@ from pathlib import Path
 import TextKit
 from TextKit.Core import Config, create, tool_names
 from TextKit.Tools.Blank_Lines import BlankLineTool
-from TextKit.Tools.Comments import CommentTool
+from TextKit.Tools.Comments import CommentMode, CommentTool
 from TextKit.Tools.Emoji import EmojiSpacingTool
-from TextKit.Tools.Zwnj import ZwnjTool
+from TextKit.Tools.Zwnj import ZwnjMode, ZwnjTool
 
 
 def test_version() -> None:
@@ -29,16 +29,36 @@ def test_create_all() -> None:
     assert len(tools) == 4
 
 
-def test_zwnj_replaces_with_space() -> None:
-    result = ZwnjTool().transform("می‌خواهم")
+def test_zwnj_preserves_persian_half_space() -> None:
+    # پیش‌فرض: نیم‌فاصلهٔ فارسی بخشی از نگارش درست است و حفظ می‌شود
+    result = ZwnjTool().transform("می‌خواهم می‌کند")
+    assert result.changes == 0
+    assert result.text == "می‌خواهم می‌کند"
+
+
+def test_zwnj_removes_only_invisible_characters() -> None:
+    result = ZwnjTool().transform("a\u200bb")  # U+200B ZWSP
     assert result.changes == 1
+    assert result.text == "ab"
+
+
+def test_zwnj_space_mode_is_opt_in() -> None:
+    result = ZwnjTool(mode=ZwnjMode.SPACE).transform("می‌خواهم")
     assert result.text == "می خواهم"
 
 
-def test_emoji_spacing() -> None:
-    result = EmojiSpacingTool().transform("سلام 😀 دنیا")
+def test_emoji_keeps_single_spaces() -> None:
+    # فاصلهٔ تکی کنار ایموجی نگارش درست است (کپشن فارسی نباید تغییر کند)
+    caption = "سلام 😀 دنیا"
+    result = EmojiSpacingTool().transform(caption)
+    assert result.changes == 0
+    assert result.text == caption
+
+
+def test_emoji_collapses_extra_spaces() -> None:
+    result = EmojiSpacingTool().transform("سلام  😀  دنیا")
     assert result.changes == 2
-    assert result.text == "سلام😀دنیا"
+    assert result.text == "سلام 😀 دنیا"
 
 
 def test_blank_lines_collapse() -> None:
@@ -48,8 +68,6 @@ def test_blank_lines_collapse() -> None:
 
 
 def test_comments_python() -> None:
-    from TextKit.Tools.Comments import CommentMode
-
     source = "x = 1  # comment\n# full line\ny = '# not a comment'\n"
     # حالت پیش‌فرض: فقط کامنت‌های تمام‌خط حذف می‌شوند.
     result = CommentTool().transform(source, Path("x.py"))
@@ -61,6 +79,15 @@ def test_comments_python() -> None:
     assert "# comment" not in result_all.text
     assert "x = 1" in result_all.text
     assert "'# not a comment'" in result_all.text
+
+
+def test_comments_shell_is_safe() -> None:
+    source = "#!/bin/bash\necho ${#v}\necho $#\nx=\"${v#a}\"\n# real comment\necho done\n"
+    result = CommentTool().transform(source, Path("x.sh"))
+    assert "echo ${#v}" in result.text
+    assert "echo $#" in result.text
+    assert 'x="${v#a}"' in result.text
+    assert "# real comment" not in result.text
 
 
 def test_cli_help_runs() -> None:
