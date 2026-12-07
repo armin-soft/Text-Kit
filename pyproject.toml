@@ -1,0 +1,68 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "textkit"
+version = "13.1.0"
+description = "TextKit — ابزارهای مدرن پاک‌سازی متن و کد (ZWNJ، ایموجی، خط خالی، کامنت)"
+readme = "README.md"
+requires-python = ">=3.13"
+license = { text = "MIT" }
+authors = [{ name = "TextKit" }]
+keywords = ["text", "cleanup", "zwnj", "emoji", "comments", "rich", "textual", "tui"]
+classifiers = [
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Environment :: Console",
+  "Typing :: Typed",
+]
+dependencies = [
+  "typer>=0.16",
+  "rich>=13.9",
+  "textual>=1.0",
+  "charset-normalizer>=3.4",
+  "regex>=2024.11",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.3",
+  "pytest-asyncio>=0.24",
+  "ruff>=0.9",
+  "mypy>=1.14",
+]
+
+[project.scripts]
+textkit = "TextKit.Cli:app"
+
+[tool.hatch.build.targets.wheel]
+packages = ["TextKit"]
+
+[tool.hatch.build.targets.sdist]
+include = ["TextKit", "Tests", "Compat", "README.md", "pyproject.toml", "Run.sh", "textkit.py"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+src = ["."]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "C4", "PTH", "RUF", "ASYNC", "FURB"]
+ignore = ["E501", "RUF001", "RUF002", "RUF003"]
+
+# Compat/ shims are single-file scripts: they must adjust sys.path before importing.
+[tool.ruff.lint.per-file-ignores]
+"Compat/*.py" = ["E402", "RUF100"]
+
+[tool.mypy]
+python_version = "3.13"
+strict = true
+warn_unused_ignores = true
+files = ["TextKit"]
+
+[tool.pytest.ini_options]
+python_files = ["Test_*.py", "test_*.py"]
+testpaths = ["Tests"]
+pythonpath = ["."]
+addopts = "-q"

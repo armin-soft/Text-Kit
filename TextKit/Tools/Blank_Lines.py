@@ -1,0 +1,196 @@
+"""جمع‌کردن خطوط خالی تکراری، با احترام به بلوک‌های کد.
+
+نسخه ۱۲ برای هر خط، کل فایل را از ابتدا اسکن می‌کرد (O(n²)) و تشخیص بلوک کد
+شکننده بود. این نسخه یک اسکن خطی (O(n)) با ماشین حالت است و بلوک‌های کد
+Markdown / reStructuredText / AsciiDoc / LaTeX / HTML را کاملاً دست‌نخورده نگه می‌دارد.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterator
+from enum import StrEnum
+from pathlib import Path
+
+from ..Core.Config import Config
+from ..Core.Tool import Tool, TransformResult
+
+MD_SUFFIXES = frozenset({".md", ".markdown", ".mdx", ".mdown", ".mkd", ".mkdn", ".qmd", ".rmd"})
+RST_SUFFIXES = frozenset({".rst", ".rest"})
+ADOC_SUFFIXES = frozenset({".adoc", ".asciidoc", ".asc"})
+TEX_SUFFIXES = frozenset({".tex", ".latex", ".ltx"})
+HTML_SUFFIXES = frozenset({".html", ".htm", ".xhtml", ".vue", ".svelte", ".astro"})
+
+_MD_FENCE_OPEN = re.compile(r"^(?P<fence>`{3,}|~{3,})(?P<info>.*)$")
+_RST_DIRECTIVE = re.compile(
+    r"^(?P<indent>\s*)\.\.\s+(?:code-block|sourcecode|code|literalinclude)::"
+)
+_ADOC_DELIM = re.compile(r"^(?P<dash>-{4,}|\.{4,})$")
+_TEX_BEGIN = re.compile(r"\\begin\{(?P<env>verbatim\*?|lstlisting|minted)\}")
+_TEX_END = re.compile(r"\\end\{(?P<env>verbatim\*?|lstlisting|minted)\}")
+_HTML_PRE_OPEN = re.compile(r"<(?:pre|code|textarea)\b[^>]*>", re.IGNORECASE)
+_HTML_PRE_CLOSE = re.compile(r"</(?:pre|code|textarea)\s*>", re.IGNORECASE)
+
+
+class BlankLineMode(StrEnum):
+    COLLAPSE = "collapse"  # حداکثر N خط خالی پشت‌سرهم
+    REMOVE_ALL = "remove-all"  # همه خطوط خالی حذف شوند
+
+
+def iter_lines(text: str) -> Iterator[str]:
+    """خط‌ها را با پایان‌خط اصلی‌شان تقسیم می‌کند."""
+    for match in re.finditer(r"[^\r\n]*(?:\r\n|\r|\n|$)", text):
+        chunk = match.group(0)
+        if chunk:
+            yield chunk
+
+
+def split_ending(line: str) -> tuple[str, str]:
+    if line.endswith("\r\n"):
+        return line[:-2], "\r\n"
+    if line.endswith(("\n", "\r")):
+        return line[:-1], line[-1]
+    return line, ""
+
+
+class _FenceTracker:
+    """ماشین حالت تشخیص بلوک کد (هر خط یک بار، O(1))."""
+
+    __slots__ = ("_char", "_env", "_html_depth", "_indent", "_kind", "_length", "_suffix")
+
+    def __init__(self, suffix: str) -> None:
+        self._suffix = suffix.lower()
+        self._kind: str | None = None
+        self._char = ""
+        self._length = 0
+        self._indent = 0
+        self._env = ""
+        self._html_depth = 0
+
+    @property
+    def inside(self) -> bool:
+        return self._kind is not None
+
+    def feed(self, line: str) -> bool:
+        """آیا این خط داخل بلوک کد است؟ (قبل از به‌روزرسانی وضعیت)"""
+        stripped = line.strip()
+        was_inside = self.inside
+
+        if self._kind == "md":
+            if (
+                stripped.startswith(self._char * self._length)
+                and stripped.strip(self._char).strip() == ""
+            ):
+                self._kind = None
+                return True
+            return True
+
+        if self._kind == "rst":
+            if stripped and (len(line) - len(line.lstrip())) <= self._indent:
+                self._kind = None
+                return False
+            return True
+
+        if self._kind == "adoc":
+            if _ADOC_DELIM.match(stripped):
+                self._kind = None
+            return True
+
+        if self._kind == "tex":
+            if _TEX_END.search(line):
+                self._kind = None
+            return True
+
+        if self._kind == "html":
+            if _HTML_PRE_CLOSE.search(line):
+                self._kind = None
+            return True
+
+        # حالت بیرون از بلوک
+        if self._suffix in MD_SUFFIXES and (found := _MD_FENCE_OPEN.match(stripped)):
+            fence = found.group("fence")
+            if not (fence[0] == "`" and "`" in found.group("info")):
+                self._kind, self._char, self._length = "md", fence[0], len(fence)
+                return True
+        if self._suffix in RST_SUFFIXES and (found := _RST_DIRECTIVE.match(line)):
+            self._kind, self._indent = "rst", len(found.group("indent"))
+            return True
+        if self._suffix in ADOC_SUFFIXES and _ADOC_DELIM.match(stripped):
+            self._kind = "adoc"
+            return True
+        if self._suffix in TEX_SUFFIXES and (found := _TEX_BEGIN.search(line)):
+            self._kind, self._env = "tex", found.group("env")
+            return True
+        if self._suffix in HTML_SUFFIXES and _HTML_PRE_OPEN.search(line):
+            self._kind = "html"
+            return True
+
+        return was_inside
+
+
+class BlankLineTool(Tool):
+    name = "blank-lines"
+    title = "حذف خطوط خالی اضافی"
+    description = "خطوط خالی پشت‌سرهم را جمع می‌کند و بلوک‌های کد را حفظ می‌کند"
+
+    def __init__(
+        self,
+        config: Config | None = None,
+        *,
+        mode: BlankLineMode = BlankLineMode.COLLAPSE,
+        max_blank: int = 1,
+        trim_blank_whitespace: bool = True,
+    ) -> None:
+        super().__init__(config)
+        self.mode = mode
+        self.max_blank = max(0, max_blank)
+        self.trim_blank_whitespace = trim_blank_whitespace
+
+    def transform(self, text: str, path: Path | None = None) -> TransformResult:
+        if not text:
+            return TransformResult(text, 0)
+
+        suffix = path.suffix.lower() if path else ""
+        tracker = _FenceTracker(suffix)
+        output: list[str] = []
+        removed = 0
+        trimmed = 0
+        blank_run = 0
+
+        for raw in iter_lines(text):
+            body, ending = split_ending(raw)
+            is_blank = body.strip() == ""
+            protected = tracker.feed(body) if is_blank else False
+            if not is_blank:
+                tracker.feed(body)
+
+            if is_blank and protected:
+                output.append(raw)
+                blank_run = 0
+                continue
+
+            if not is_blank:
+                blank_run = 0
+                output.append(raw)
+                continue
+
+            if self.trim_blank_whitespace and body:
+                trimmed += 1
+
+            blank_run += 1
+            limit = 0 if self.mode is BlankLineMode.REMOVE_ALL else self.max_blank
+            if blank_run <= limit:
+                output.append(ending)
+            else:
+                removed += 1
+
+        total = removed + trimmed
+        if total == 0:
+            return TransformResult(text, 0)
+        note = f"{removed} خط خالی اضافی حذف شد"
+        if trimmed:
+            note += f" · {trimmed} خط خالی از فاصله پاک شد"
+        return TransformResult("".join(output), total, note)
+
+
+__all__ = ["BlankLineMode", "BlankLineTool", "iter_lines", "split_ending"]

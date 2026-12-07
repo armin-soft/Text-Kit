@@ -1,0 +1,337 @@
+"""رابط خط فرمان TextKit با Typer + Rich."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Annotated, Any, NoReturn
+
+import typer
+
+from . import __version__
+from .Core import Config, Tool, create, create_all, load_config, run_tool, tool_names
+from .Core.Kinds import supported_extensions
+from .Core.Result import Stats
+from .Errors import TextKitError
+from .Tools.Blank_Lines import BlankLineMode, BlankLineTool
+from .Tools.Comments import CommentMode, CommentTool, supported_languages
+from .Tools.Zwnj import ZwnjMode, ZwnjTool
+from .Ui import banner, failure_table, make_console, progress_bar, result_line, summary_panel
+
+app = typer.Typer(
+    name="textkit",
+    help="TextKit — پاک‌سازی متن و کد با رابط مدرن. نسل ۱۳ (۲۰۲۶).",
+    add_completion=True,
+    no_args_is_help=True,
+    rich_markup_mode="rich",
+)
+
+ROOT_HELP = "مسیر فایل یا پوشه (پیش‌فرض: پوشه جاری)."
+
+
+def _version(value: bool) -> None:
+    if value:
+        typer.echo(f"textkit {__version__}")
+        raise typer.Exit()
+
+
+def _build_config(
+    roots: list[Path],
+    *,
+    dry_run: bool,
+    backup: bool,
+    verbose: bool,
+    workers: int,
+    config_file: Path | None,
+    encoding: list[str] | None,
+) -> Config:
+    base = load_config(config_file, search_from=roots[0] if roots else None)
+    overrides: dict[str, object] = {
+        "dry_run": dry_run,
+        "backup": backup,
+        "verbose": verbose,
+        "workers": workers,
+    }
+    if encoding:
+        overrides["encodings"] = tuple(encoding)
+    return base.merged(**overrides)
+
+
+def _execute(tool: Tool, roots: list[Path], *, as_json: bool, quiet: bool) -> NoReturn:
+    """اجرای ابزار با نمایش پیشرفت/خلاصه یا خروجی JSON."""
+    import time
+
+    from .Core.Tool import discover_files, process_file
+
+    console = make_console(quiet=quiet or as_json)
+    if not as_json and not quiet:
+        banner(console, __version__)
+
+    started = time.perf_counter()
+    stats = Stats()
+
+    if as_json:
+        stats = run_tool(tool, roots)
+    else:
+        files = discover_files(roots, tool.config, tool)
+        if not files:
+            console.print("[yellow]فایلی برای پردازش یافت نشد.[/]")
+            raise typer.Exit(0)
+
+        console.print(
+            f"[dim]ریشه:[/] {' · '.join(str(r) for r in roots)}  "
+            f"[dim]·[/]  {len(files)} فایل  [dim]·[/]  {tool.title}"
+        )
+        with progress_bar(console, len(files)) as progress:
+            task = progress.add_task(tool.title, total=len(files))
+            for path in files:
+                result = process_file(path, tool)
+                stats.add(result)
+                if tool.config.verbose or result.outcome.value in {"changed", "failed"}:
+                    progress.console.print(result_line(result, root=str(roots[0])))
+                progress.advance(task)
+        stats.duration_ms = (time.perf_counter() - started) * 1000
+
+    if as_json:
+        typer.echo(json.dumps(stats.to_dict(), ensure_ascii=False, indent=2))
+    else:
+        summary_panel(console, stats, dry_run=tool.config.dry_run)
+        failure_table(console, stats)
+
+    raise typer.Exit(1 if stats.failed else 0)
+
+
+@app.callback()
+def main_callback() -> None:
+    """TextKit — ابزارهای پاک‌سازی متن و کد."""
+
+
+@app.command("zwnj")
+def zwnj_cmd(
+    roots: Annotated[list[Path] | None, typer.Argument(help=ROOT_HELP)] = None,
+    mode: Annotated[ZwnjMode, typer.Option("--mode", "-m", help="نحوه جایگزینی")] = ZwnjMode.SPACE,
+    dry_run: Annotated[bool, typer.Option("--dry-run", "-n", help="فقط نمایش، بدون نوشتن")] = False,
+    backup: Annotated[bool, typer.Option("--backup", "-b", help="ساخت نسخه پشتیبان .bak")] = False,
+    verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False,
+    workers: Annotated[int, typer.Option("--workers", "-w", help="0 = خودکار")] = 0,
+    encoding: Annotated[list[str] | None, typer.Option("--encoding", "-e")] = None,
+    config_file: Annotated[Path | None, typer.Option("--config", "-c")] = None,
+    json_out: Annotated[bool, typer.Option("--json", help="خروجی JSON ماشین‌خوان")] = False,
+    quiet: Annotated[bool, typer.Option("--quiet", "-q")] = False,
+) -> None:
+    """حذف نیم‌فاصله و فاصله‌های نامرئی."""
+    targets = roots or [Path.cwd()]
+    config = _build_config(
+        targets,
+        dry_run=dry_run,
+        backup=backup,
+        verbose=verbose,
+        workers=workers,
+        config_file=config_file,
+        encoding=encoding,
+    )
+    _execute(ZwnjTool(config, mode=mode), targets, as_json=json_out, quiet=quiet)
+
+
+@app.command("emoji")
+def emoji_cmd(
+    roots: Annotated[list[Path] | None, typer.Argument(help=ROOT_HELP)] = None,
+    dry_run: Annotated[bool, typer.Option("--dry-run", "-n")] = False,
+    backup: Annotated[bool, typer.Option("--backup", "-b")] = False,
+    verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False,
+    workers: Annotated[int, typer.Option("--workers", "-w")] = 0,
+    config_file: Annotated[Path | None, typer.Option("--config", "-c")] = None,
+    json_out: Annotated[bool, typer.Option("--json")] = False,
+    quiet: Annotated[bool, typer.Option("--quiet", "-q")] = False,
+) -> None:
+    """اصلاح فاصله‌های اضافی اطراف ایموجی."""
+    targets = roots or [Path.cwd()]
+    config = _build_config(
+        targets,
+        dry_run=dry_run,
+        backup=backup,
+        verbose=verbose,
+        workers=workers,
+        config_file=config_file,
+        encoding=None,
+    )
+    from .Tools.Emoji import EmojiSpacingTool
+
+    _execute(EmojiSpacingTool(config), targets, as_json=json_out, quiet=quiet)
+
+
+@app.command("blank-lines")
+def blank_lines_cmd(
+    roots: Annotated[list[Path] | None, typer.Argument(help=ROOT_HELP)] = None,
+    mode: Annotated[BlankLineMode, typer.Option("--mode", "-m")] = BlankLineMode.COLLAPSE,
+    max_blank: Annotated[int, typer.Option("--max-blank", help="حداکثر خط خالی مجاز")] = 1,
+    dry_run: Annotated[bool, typer.Option("--dry-run", "-n")] = False,
+    backup: Annotated[bool, typer.Option("--backup", "-b")] = False,
+    verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False,
+    workers: Annotated[int, typer.Option("--workers", "-w")] = 0,
+    config_file: Annotated[Path | None, typer.Option("--config", "-c")] = None,
+    json_out: Annotated[bool, typer.Option("--json")] = False,
+    quiet: Annotated[bool, typer.Option("--quiet", "-q")] = False,
+) -> None:
+    """حذف خطوط خالی تکراری (با حفظ بلوک‌های کد)."""
+    targets = roots or [Path.cwd()]
+    config = _build_config(
+        targets,
+        dry_run=dry_run,
+        backup=backup,
+        verbose=verbose,
+        workers=workers,
+        config_file=config_file,
+        encoding=None,
+    )
+    tool = BlankLineTool(config, mode=mode, max_blank=max_blank)
+    _execute(tool, targets, as_json=json_out, quiet=quiet)
+
+
+@app.command("comments")
+def comments_cmd(
+    roots: Annotated[list[Path] | None, typer.Argument(help=ROOT_HELP)] = None,
+    mode: Annotated[CommentMode, typer.Option("--mode", "-m")] = CommentMode.FULL_LINE,
+    keep_docstrings: Annotated[bool, typer.Option("--keep-docstrings/--drop-docstrings")] = True,
+    dry_run: Annotated[bool, typer.Option("--dry-run", "-n")] = False,
+    backup: Annotated[bool, typer.Option("--backup", "-b")] = False,
+    verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False,
+    workers: Annotated[int, typer.Option("--workers", "-w")] = 0,
+    config_file: Annotated[Path | None, typer.Option("--config", "-c")] = None,
+    json_out: Annotated[bool, typer.Option("--json")] = False,
+    quiet: Annotated[bool, typer.Option("--quiet", "-q")] = False,
+) -> None:
+    """حذف کامنت‌های کد (۳۰+ زبان، امن نسبت به رشته‌ها)."""
+    targets = roots or [Path.cwd()]
+    config = _build_config(
+        targets,
+        dry_run=dry_run,
+        backup=backup,
+        verbose=verbose,
+        workers=workers,
+        config_file=config_file,
+        encoding=None,
+    )
+    tool = CommentTool(config, mode=mode, keep_docstrings=keep_docstrings)
+    _execute(tool, targets, as_json=json_out, quiet=quiet)
+
+
+@app.command("all")
+def all_cmd(
+    roots: Annotated[list[Path] | None, typer.Argument(help=ROOT_HELP)] = None,
+    dry_run: Annotated[bool, typer.Option("--dry-run", "-n")] = False,
+    backup: Annotated[bool, typer.Option("--backup", "-b")] = False,
+    verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False,
+    workers: Annotated[int, typer.Option("--workers", "-w")] = 0,
+    config_file: Annotated[Path | None, typer.Option("--config", "-c")] = None,
+    json_out: Annotated[bool, typer.Option("--json")] = False,
+    quiet: Annotated[bool, typer.Option("--quiet", "-q")] = False,
+) -> None:
+    """اجرای زنجیره‌ای همه ابزارها روی یک مسیر."""
+    targets = roots or [Path.cwd()]
+    config = _build_config(
+        targets,
+        dry_run=dry_run,
+        backup=backup,
+        verbose=verbose,
+        workers=workers,
+        config_file=config_file,
+        encoding=None,
+    )
+    console = make_console(quiet=quiet or json_out)
+    if not json_out and not quiet:
+        banner(console, __version__)
+
+    total = Stats()
+    for tool in create_all(config):
+        if not json_out and not quiet:
+            console.rule(f"[bold #a78bfa]{tool.title}")
+        partial = run_tool(tool, targets)
+        for result in partial.results:
+            total.add(result)
+        total.duration_ms += partial.duration_ms
+
+    if json_out:
+        typer.echo(json.dumps(total.to_dict(), ensure_ascii=False, indent=2))
+    else:
+        summary_panel(console, total, dry_run=config.dry_run)
+        failure_table(console, total)
+    raise typer.Exit(1 if total.failed else 0)
+
+
+@app.command("tui")
+def tui_cmd(
+    root: Annotated[Path | None, typer.Argument(help="پوشه‌ای که در TUI باز شود")] = None,
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", "-n", help="در حالت آزمایشی شروع کن")
+    ] = False,
+) -> None:
+    """بازکردن رابط تمام‌صفحه (Textual)."""
+    try:
+        from .Tui.App import TextKitApp
+    except ImportError as exc:  # pragma: no cover
+        typer.echo(f"Textual نصب نیست: {exc}", err=True)
+        raise typer.Exit(4) from exc
+
+    TextKitApp(root=root or Path.cwd(), dry_run=dry_run).run()
+
+
+@app.command("info")
+def info_cmd(
+    json_out: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """نمایش قابلیت‌ها، زبان‌ها و پسوندهای پشتیبانی‌شده."""
+    from .Tools.Comments import coverage_report
+
+    coverage: dict[str, Any] = coverage_report()
+    payload: dict[str, Any] = {
+        "version": __version__,
+        "tools": [create(name, Config()).describe() for name in tool_names()],
+        "comment_languages": supported_languages(),
+        "text_extensions": sorted(supported_extensions()),
+        "coverage": coverage,
+    }
+    if json_out:
+        typer.echo(json.dumps(payload, ensure_ascii=False, indent=2))
+        return
+
+    console = make_console()
+    banner(console, __version__)
+    from rich.table import Table
+
+    table = Table(title="ابزارها", border_style="#6d28d9", show_lines=False)
+    table.add_column("کلید", style="bold #a78bfa")
+    table.add_column("عنوان")
+    table.add_column("توضیح", style="dim")
+    for tool in payload["tools"]:
+        table.add_row(str(tool["name"]), str(tool["title"]), str(tool["description"]))
+    console.print(table)
+    console.print(
+        f"[dim]خانواده‌های زبان کامنت‌دار:[/] {len(payload['comment_languages'])} · "
+        f"[dim]پسوند زبان‌شناسایی‌شده:[/] {coverage['extension_count']} · "
+        f"[dim]پسوند متنی:[/] {len(payload['text_extensions'])} · "
+        f"[dim]نام‌های ویژه:[/] {len(coverage['special_names'])}"
+    )
+    console.print(
+        f"[dim]فرمت‌های داده‌ای بدون کامنت (عمداً دست‌نخورده):[/] {len(coverage['text_only'])}"
+    )
+
+
+@app.command("config")
+def config_cmd(
+    path: Annotated[Path | None, typer.Option("--config", "-c")] = None,
+) -> None:
+    """نمایش پیکربندی مؤثر."""
+    config = load_config(path)
+    typer.echo(json.dumps(config.to_dict(), ensure_ascii=False, indent=2))
+
+
+def _handle(exc: Exception) -> NoReturn:
+    if isinstance(exc, TextKitError):
+        typer.secho(exc.formatted, err=True, fg=typer.colors.RED)
+        raise typer.Exit(exc.exit_code) from exc
+    raise exc
+
+
+if __name__ == "__main__":  # pragma: no cover
+    app()
