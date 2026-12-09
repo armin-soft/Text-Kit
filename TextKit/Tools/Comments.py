@@ -11,6 +11,11 @@
 * `#!` (shebang) و کوکی کدگذاری پایتون هرگز حذف نمی‌شوند.
 * پوسته (bash/sh/zsh/…): `#` تنها وقتی کامنت است که «آغازگر واژه» باشد؛
   `${#var}`، `$#`، `${var#pat}` و بدنهٔ heredoc هرگز کامنت حساب نمی‌شوند.
+* پلتفرم‌ها: PowerShell (`<# #>` و `#` و حفظ `#Requires`)، Batch، AutoHotkey
+  (کامنت `؛` و حفظ دایرکتیوهای `#`)، Ruby، ویندوز (.inf/.reg/.iss/.nsi) و
+  اندروید (.smali/.aidl/.pro).
+* قاعدهٔ مرزی: در فایل‌های پیکربندی (yaml/toml/ini/properties/dockerfile و …)
+  `#` فقط ابتدای خط یا پس از فاصله کامنت است — `http://x/#anchor` سالم می‌ماند.
 """
 
 from __future__ import annotations
@@ -44,13 +49,35 @@ class LangSpec:
     hash_is_comment: bool = False
     nested_blocks: bool = False
     keep_shebang: bool = False
+    # `'` در این زبان آپاستروف است، نه آغازگر رشته (پوسته / فایل‌های پیکربندی متنی)
+    apostrophe_literal: bool = False
+    # توکن کامنت فقط در ابتدای خط یا پس از فاصله/تب کامنت است — نه داخل واژه/URL
+    comment_needs_boundary: bool = False
 
 
 PYTHON = LangSpec("Python", hash_is_comment=True, triple_strings=True, keep_shebang=True)
 C_STYLE = LangSpec(
     "C/C++/JS", line_tokens=("//",), block_tokens=(("/*", "*/"),), strings=('"', "'", "`")
 )
-HASH = LangSpec("Hash(#)", hash_is_comment=True, strings=('"', "'"))
+HASH = LangSpec(
+    "Hash(#)",
+    hash_is_comment=True,
+    strings=('"', "'"),
+    apostrophe_literal=True,
+    comment_needs_boundary=True,
+)
+POWERSHELL = LangSpec(
+    "PowerShell", hash_is_comment=True, block_tokens=(("<#", "#>"),), strings=('"', "'")
+)
+RUBY = LangSpec("Ruby", hash_is_comment=True, strings=('"', "'"))
+TOML_YAML = LangSpec(
+    "TOML/YAML",
+    hash_is_comment=True,
+    strings=('"', "'"),
+    triple_strings=True,
+    comment_needs_boundary=True,
+)
+AHK = LangSpec("AutoHotkey", line_tokens=(";",), strings=('"',), comment_needs_boundary=True)
 SHELL = LangSpec("Shell", hash_is_comment=True, strings=('"', "'"), keep_shebang=True)
 HTML = LangSpec("HTML", block_tokens=(("<!--", "-->"),), strings=('"', "'"))
 CSS = LangSpec("CSS", block_tokens=(("/*", "*/"),), strings=('"', "'"))
@@ -88,6 +115,7 @@ for _suffixes, _spec in (
             ".mts",
             ".cts",
             ".tsx",
+            ".aidl",
             ".java",
             ".c",
             ".h",
@@ -135,19 +163,17 @@ for _suffixes, _spec in (
     ),
     (
         (
-            ".rb",
-            ".rake",
-            ".gemspec",
             ".pl",
             ".pm",
             ".r",
             ".jl",
-            ".ahk",
             ".cmake",
-            ".yaml",
-            ".yml",
-            ".toml",
             ".cfg",
+            ".smali",
+            ".pro",
+            ".service",
+            ".desktop",
+            ".timer",
             ".conf",
             ".ini",
             ".properties",
@@ -155,10 +181,9 @@ for _suffixes, _spec in (
             ".tf",
             ".nim",
             ".cr",
-            ".ps1",
-            ".psm1",
-            ".psd1",
             ".coffee",
+            ".nsi",
+            ".nsh",
             ".graphql",
             ".gql",
             ".tfvars",
@@ -198,6 +223,10 @@ for _suffixes, _spec in (
         ),
         HASH,
     ),
+    ((".ps1", ".psm1", ".psd1", ".ps1xml"), POWERSHELL),
+    ((".rb", ".rake", ".gemspec"), RUBY),
+    ((".toml", ".yaml", ".yml"), TOML_YAML),
+    ((".ahk", ".ahk2"), AHK),
     (
         (
             ".sh",
@@ -210,6 +239,7 @@ for _suffixes, _spec in (
             ".ash",
             ".dash",
             ".bats",
+            ".command",
         ),
         SHELL,
     ),
@@ -262,6 +292,9 @@ for _suffixes, _spec in (
             ".el",
             ".asm",
             ".s",
+            ".reg",
+            ".inf",
+            ".iss",
         ),
         SEMICOLON,
     ),
@@ -297,10 +330,10 @@ _LANG_BY_NAME: dict[str, LangSpec] = {
     ".profile": SHELL,
     ".editorconfig": HASH,
     "cmake": HASH,
-    "rakefile": HASH,
-    "gemfile": HASH,
-    "vagrantfile": HASH,
-    "brewfile": HASH,
+    "rakefile": RUBY,
+    "gemfile": RUBY,
+    "vagrantfile": RUBY,
+    "brewfile": RUBY,
     "procfile": HASH,
 }
 
@@ -496,20 +529,35 @@ def _find_comment_spans_shell(text: str) -> list[Span]:
 
 
 def find_comment_spans(text: str, spec: LangSpec) -> list[Span]:
-    """بازه‌های کامنت را پیدا می‌کند و رشته‌ها را نادیده می‌گیرد."""
+    """بازه‌های کامنت را پیدا می‌کند و رشته‌ها را نادیده می‌گیرد.
+
+    قاعدهٔ مرزی: اگر spec.comment_needs_boundary باشد، توکن کامنت (# یا ;)
+    فقط در ابتدای خط یا پس از فاصله/تب کامنت است — نه داخل یک واژه یا URL
+    (مثل `http://x/#anchor` یا `#fff`).
+    """
     if spec is SHELL:
         return _find_comment_spans_shell(text)
     spans: list[Span] = []
+    prev = ""  # آخرین نویسهٔ زمینهٔ عادی در خط جاری ("" = ابتدای خط)
+    boundary = ("", " ", "\t")
     i, n = 0, len(text)
 
     while i < n:
         char = text[i]
-
-        if char in spec.strings and (char != "'" or not spec.hash_is_comment):
-            i = _skip_string(text, i, spec)
+        if char == "\n":
+            prev = ""
+            i += 1
             continue
 
-        if spec.hash_is_comment and char == "#":
+        at_boundary = prev in boundary
+        if char in spec.strings and (char != "'" or not spec.apostrophe_literal):
+            i = _skip_string(text, i, spec)
+            prev = text[i - 1] if i > 0 else ""
+            continue
+
+        if spec.hash_is_comment and char == "#" and (
+            not spec.comment_needs_boundary or at_boundary
+        ):
             end = text.find("\n", i)
             end = n if end == -1 else end
             spans.append((i, end))
@@ -522,13 +570,16 @@ def find_comment_spans(text: str, spec: LangSpec) -> list[Span]:
                 end = _find_block_end(text, i, opener, closer, spec.nested_blocks)
                 spans.append((i, end))
                 i = end
+                prev = closer[-1]
                 matched = True
                 break
         if matched:
             continue
 
         for token in spec.line_tokens:
-            if text.startswith(token, i):
+            if text.startswith(token, i) and (
+                not spec.comment_needs_boundary or at_boundary
+            ):
                 end = text.find("\n", i)
                 end = n if end == -1 else end
                 spans.append((i, end))
@@ -538,6 +589,7 @@ def find_comment_spans(text: str, spec: LangSpec) -> list[Span]:
         if matched:
             continue
 
+        prev = char
         i += 1
 
     return spans
@@ -563,8 +615,8 @@ def _find_block_end(text: str, start: int, opener: str, closer: str, nested: boo
 
 def _skip_string(text: str, start: int, spec: LangSpec) -> int:
     quote = text[start]
-    if quote == "'" and spec.hash_is_comment:
-        # در زبان‌های #محور، ' معمولاً آپاستروف است نه شروع رشته
+    if quote == "'" and spec.apostrophe_literal:
+        # در زبان‌های پیکربندی/پوسته، ' معمولاً آپاستروف است نه شروع رشته
         return start + 1
 
     triple = quote * 3
@@ -757,6 +809,7 @@ def strip_python(
 # Directives that are *not* ordinary comments: deleting them breaks the build.
 _TS_DIRECTIVE = re.compile(r"\s*///\s*<(?:reference|amd-module|amd-dependency|lib-reference)\b")
 _TS_SUFFIXES = frozenset({".ts", ".tsx", ".mts", ".cts"})
+_PS_SUFFIXES = frozenset({".ps1", ".psm1", ".psd1"})
 
 
 def _protected_directive_lines(text: str, path: Path | None) -> frozenset[int]:
@@ -772,6 +825,12 @@ def _protected_directive_lines(text: str, path: Path | None) -> frozenset[int]:
     if path is not None and path.suffix.lower() in _TS_SUFFIXES:
         for index, line in enumerate(lines):
             if _TS_DIRECTIVE.match(line):
+                protected.add(index)
+
+    # #Requires در پاورشل کامنت نیست؛ حذفش نگهبان نسخه را از بین می‌برد
+    if path is not None and path.suffix.lower() in _PS_SUFFIXES:
+        for index, line in enumerate(lines):
+            if line.lstrip().lower().startswith("#requires"):
                 protected.add(index)
 
     return frozenset(protected)
@@ -866,6 +925,10 @@ __all__ = [
     "CommentMode",
     "CommentTool",
     "SHELL",
+    "POWERSHELL",
+    "RUBY",
+    "TOML_YAML",
+    "AHK",
     "LangSpec",
     "apply_spans",
     "find_comment_spans",
