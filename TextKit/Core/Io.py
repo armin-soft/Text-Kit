@@ -23,8 +23,6 @@ from .Config import Config
 BINARY_PROBE = b"\x00"
 SNIFF_BYTES = 65_536
 
-#: کدگذاری‌های پرکاربرد؛ نتیجه تشخیص آماری فقط در این مجموعه پذیرفته می‌شود
-#: تا حدس‌های نادر (مثل cp1006 برای متن عربی) جای cp1256 را نگیرند.
 TRUSTED_ENCODINGS: frozenset[str] = frozenset(
     {
         "utf-8",
@@ -62,7 +60,6 @@ TRUSTED_ENCODINGS: frozenset[str] = frozenset(
     }
 )
 
-
 @dataclass(frozen=True, slots=True)
 class TextFile:
     """محتوای یک فایل متنی + فراداده لازم برای بازنویسی امن."""
@@ -82,7 +79,6 @@ class TextFile:
             newline=self.newline,
         )
 
-
 def is_binary(path: Path, *, probe: int = 8192) -> bool:
     """تشخیص دودویی بودن با بررسی بایت صفر در ابتدای فایل."""
     try:
@@ -91,14 +87,12 @@ def is_binary(path: Path, *, probe: int = 8192) -> bool:
     except OSError:
         return True
 
-
 def detect_newline(text: str) -> str:
     """پرتکرارترین سبک پایان‌خط را برمی‌گرداند."""
     crlf = text.count("\r\n")
     cr = text.count("\r") - crlf
     lf = text.count("\n") - crlf
     return max((("\r\n", crlf), ("\r", cr), ("\n", lf)), key=lambda item: item[1])[0]
-
 
 def detect_encoding(path: Path, config: Config) -> tuple[str, bytes]:
     """کدگذاری و BOM فایل را تشخیص می‌دهد."""
@@ -115,7 +109,6 @@ def detect_encoding(path: Path, config: Config) -> tuple[str, bytes]:
         if head.startswith(bom):
             return encoding, bom
 
-    # ۱) خانواده UTF (قطعیت بالا) ۲) تشخیص آماری ۳) کدگذاری‌های قدیمی
     universal = [e for e in config.encodings if e.startswith("utf-")]
     legacy = [e for e in config.encodings if not e.startswith("utf-")]
 
@@ -152,7 +145,6 @@ def detect_encoding(path: Path, config: Config) -> tuple[str, bytes]:
         hint="فایل را با --encoding مشخص کنید",
     )
 
-
 def read_text_file(path: Path, config: Config) -> TextFile:
     """فایل را می‌خواند و خودکار کدگذاری/پایان‌خط/BOM را نگه می‌دارد."""
     encoding, bom = detect_encoding(path, config)
@@ -173,7 +165,6 @@ def read_text_file(path: Path, config: Config) -> TextFile:
         bom=bom,
         newline=detect_newline(text),
     )
-
 
 def write_text_file(file: TextFile, *, backup: bool = False) -> None:
     """نوشتن اتمیک با حفظ کدگذاری، BOM و سبک پایان‌خط."""
@@ -198,7 +189,6 @@ def write_text_file(file: TextFile, *, backup: bool = False) -> None:
     except Exception:
         Path(tmp_name).unlink(missing_ok=True)
         raise
-
 
 __all__ = [
     "TextFile",

@@ -33,10 +33,8 @@ ALIASES: dict[str, str] = {
     "comment-remove": "comments",
 }
 
-
 def tool_names() -> list[str]:
     return list(_FACTORIES)
-
 
 def resolve(name: str) -> str:
     key = name.strip().lower()
@@ -45,13 +43,10 @@ def resolve(name: str) -> str:
         raise KeyError(name)
     return key
 
-
 def create(name: str, config: Config) -> Tool:
     return _FACTORIES[resolve(name)](config)
 
-
 def create_all(config: Config) -> list[Tool]:
     return [factory(config) for factory in _FACTORIES.values()]
-
 
 __all__ = ["ALIASES", "create", "create_all", "resolve", "tool_names"]

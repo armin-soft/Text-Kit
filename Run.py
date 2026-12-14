@@ -30,27 +30,21 @@ RULE = "─" * 66
 BOLD, DIM, RESET = "\033[1m", "\033[2m", "\033[0m"
 GREEN, RED, CYAN, YELLOW = "\033[32m", "\033[31m", "\033[36m", "\033[33m"
 
-
 def _color(text: str, code: str) -> str:
     return text if os.environ.get("NO_COLOR") else f"{code}{text}{RESET}"
-
 
 def ok(msg: str) -> None:
     print(_color("✔ ", GREEN) + msg)
 
-
 def warn(msg: str) -> None:
     print(_color("▲ ", YELLOW) + msg)
-
 
 def err(msg: str) -> None:
     print(_color("✗ " + msg, RED))
 
-
 def _bin(name: str) -> Path:
     folder = VENV / ("Scripts" if os.name == "nt" else "bin")
     return folder / (name + (".exe" if os.name == "nt" else ""))
-
 
 def run(cmd: list[str]) -> int:
     try:
@@ -58,10 +52,8 @@ def run(cmd: list[str]) -> int:
     except FileNotFoundError:
         return 1
 
-
 def python_ok() -> bool:
     return sys.version_info >= MIN
-
 
 def banner() -> None:
     installed = _bin("textkit").exists()
@@ -86,7 +78,6 @@ def banner() -> None:
     print(_color("│", CYAN) + f" Environment: {state}".ljust(64) + _color("│", CYAN))
     print(_color("╰" + "─" * 64 + "╯", CYAN))
 
-
 def menu_text() -> str:
     return f"""
   {_color("[1]", CYAN)} Setup / repair environment      install or fix .venv
@@ -105,7 +96,6 @@ def menu_text() -> str:
   {_color("[c]", CYAN)} Clean / uninstall               remove .venv
   {_color("[0]", CYAN)} Exit
 """
-
 
 def setup() -> int:
     if not python_ok():
@@ -127,7 +117,6 @@ def setup() -> int:
     ok("Ready — launch with: python Run.py")
     return 0
 
-
 def ensure() -> bool:
     if _bin("textkit").exists():
         try:
@@ -142,12 +131,10 @@ def ensure() -> bool:
     warn("First run — a one-time installation is required")
     return setup() == 0
 
-
 def textkit(*args: str) -> int:
     if not ensure():
         return 1
     return run([str(_bin("textkit")), *args])
-
 
 TOOLS = {
     "[5]": "zwnj",
@@ -156,11 +143,9 @@ TOOLS = {
     "[8]": "comments",
 }
 
-
 def ask_path() -> str:
     raw = input("  Path to a file or folder [default: current folder]: ").strip() or "."
     return str(Path(raw).expanduser())
-
 
 def ask_mode() -> str:
     choice = (
@@ -168,7 +153,6 @@ def ask_mode() -> str:
         or "1"
     )
     return {"2": "-b", "3": ""}.get(choice, "-n")
-
 
 def run_auto(path: str) -> int:
     """Run all tools in place, without creating any .bak file."""
@@ -193,14 +177,12 @@ def run_auto(path: str) -> int:
         err("Finished with errors — see the log above")
     return rc
 
-
 def run_all(path: str) -> int:
     if not Path(path).exists():
         err(f"Path does not exist: {path}")
         return 1
     extra = ask_mode()
     return textkit("all", path, *([extra] if extra else []))
-
 
 def run_tests() -> int:
     if not ensure():
@@ -209,12 +191,10 @@ def run_tests() -> int:
     subprocess.call([pip, "install", "-q", "pytest", "pytest-asyncio"])
     return run([str(_bin("python")), "-m", "pytest", "-q"])
 
-
 def clean() -> int:
     shutil.rmtree(VENV, ignore_errors=True)
     ok("Virtual environment removed")
     return 0
-
 
 def menu() -> int:
     while True:
@@ -250,7 +230,6 @@ def menu() -> int:
         else:
             err(f"Invalid option: {choice}")
 
-
 def main() -> int:
     args = sys.argv[1:]
     if not args:
@@ -272,7 +251,6 @@ def main() -> int:
     if head == "tui":
         return textkit("tui", *(rest or ["."]))
     return textkit(*args)
-
 
 if __name__ == "__main__":
     raise SystemExit(main())

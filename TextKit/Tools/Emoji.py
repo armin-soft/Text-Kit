@@ -19,13 +19,11 @@ import regex  # type: ignore[import-untyped]
 from ..Core.Config import Config
 from ..Core.Tool import Tool, TransformResult
 
-#: یک خوشه گرافیمی که با یک پایه ایموجی شروع می‌شود
 EMOJI_CLUSTER = regex.compile(
     r"^(?:\p{Regional_Indicator}{2}|[\p{Emoji_Presentation}\p{Extended_Pictographic}])",
 )
 GRAPHEMES = regex.compile(r"\X")
 WHITESPACE_RUN = regex.compile(r"[ \t]+")
-
 
 class EmojiSpacingTool(Tool):
     name = "emoji"
@@ -57,7 +55,6 @@ class EmojiSpacingTool(Tool):
                 i += 1
                 continue
 
-            # کل رشتهٔ فاصله/تب پشت‌سرهم را یک‌جا پردازش می‌کنیم
             j = i
             while j < count and WHITESPACE_RUN.fullmatch(graphemes[j]):
                 j += 1
@@ -73,11 +70,9 @@ class EmojiSpacingTool(Tool):
 
             if touches_emoji and has_content_both_sides:
                 if j - i > 1:
-                    # فقط فاصله‌های «اضافی»: دو فاصله یا بیشتر → یک فاصله
                     keep.append(" ")
                     changes += 1
                 else:
-                    # فاصلهٔ تکی نگارش درست است — دست‌نخورده
                     keep.append(graphemes[i])
             else:
                 keep.extend(graphemes[i:j])
@@ -100,13 +95,11 @@ class EmojiSpacingTool(Tool):
             return TransformResult(text, 0)
         return TransformResult("".join(pieces), total, f"{total} فاصله اضافی کنار ایموجی اصلاح شد")
 
-
 def _split_ending(line: str) -> tuple[str, str]:
     if line.endswith("\r\n"):
         return line[:-2], "\r\n"
     if line.endswith(("\n", "\r")):
         return line[:-1], line[-1]
     return line, ""
-
 
 __all__ = ["EMOJI_CLUSTER", "EmojiSpacingTool"]

@@ -393,16 +393,13 @@ SPECIAL_FILENAMES: dict[str, str] = {
     "version": "plain",
 }
 
-#: نوع‌هایی که کاوش دودویی برایشان انجام نمی‌شود (همیشه متنی تلقی می‌شوند)
 ALWAYS_TEXT_KINDS: frozenset[str] = frozenset({"dockerfile", "makefile", "cmake", "ruby", "plain"})
-
 
 @dataclass(frozen=True, slots=True)
 class FileKind:
     kind: str
     extension: str
     is_text: bool
-
 
 @lru_cache(maxsize=4096)
 def classify(path: Path) -> FileKind:
@@ -420,14 +417,11 @@ def classify(path: Path) -> FileKind:
         return FileKind("unknown", "", False)
     return FileKind("unknown", suffix, False)
 
-
 def is_known_text(path: Path) -> bool:
     return classify(path).is_text
 
-
 def supported_extensions() -> frozenset[str]:
     return PLAIN_TEXT_EXTENSIONS
-
 
 __all__ = [
     "ALWAYS_TEXT_KINDS",

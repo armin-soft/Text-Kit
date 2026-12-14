@@ -31,11 +31,9 @@ _TEX_END = re.compile(r"\\end\{(?P<env>verbatim\*?|lstlisting|minted)\}")
 _HTML_PRE_OPEN = re.compile(r"<(?:pre|code|textarea)\b[^>]*>", re.IGNORECASE)
 _HTML_PRE_CLOSE = re.compile(r"</(?:pre|code|textarea)\s*>", re.IGNORECASE)
 
-
 class BlankLineMode(StrEnum):
     COLLAPSE = "collapse"  # حداکثر N خط خالی پشت‌سرهم
     REMOVE_ALL = "remove-all"  # همه خطوط خالی حذف شوند
-
 
 def iter_lines(text: str) -> Iterator[str]:
     """خط‌ها را با پایان‌خط اصلی‌شان تقسیم می‌کند."""
@@ -44,14 +42,12 @@ def iter_lines(text: str) -> Iterator[str]:
         if chunk:
             yield chunk
 
-
 def split_ending(line: str) -> tuple[str, str]:
     if line.endswith("\r\n"):
         return line[:-2], "\r\n"
     if line.endswith(("\n", "\r")):
         return line[:-1], line[-1]
     return line, ""
-
 
 class _FenceTracker:
     """ماشین حالت تشخیص بلوک کد (هر خط یک بار، O(1))."""
@@ -106,7 +102,6 @@ class _FenceTracker:
                 self._kind = None
             return True
 
-        # حالت بیرون از بلوک
         if self._suffix in MD_SUFFIXES and (found := _MD_FENCE_OPEN.match(stripped)):
             fence = found.group("fence")
             if not (fence[0] == "`" and "`" in found.group("info")):
@@ -126,7 +121,6 @@ class _FenceTracker:
             return True
 
         return was_inside
-
 
 class BlankLineTool(Tool):
     name = "blank-lines"
@@ -191,6 +185,5 @@ class BlankLineTool(Tool):
         if trimmed:
             note += f" · {trimmed} خط خالی از فاصله پاک شد"
         return TransformResult("".join(output), total, note)
-
 
 __all__ = ["BlankLineMode", "BlankLineTool", "iter_lines", "split_ending"]

@@ -15,7 +15,6 @@ from TextKit.Tools.Comments import SHELL, CommentMode, CommentTool, spec_for
 
 SHELL_SAMPLE = Path("sample.sh")
 
-
 def _bash_n(text: str) -> bool:
     """بررسی نحو متن داده‌شده با `bash -n`."""
     with tempfile.NamedTemporaryFile("w", suffix=".sh", delete=False, encoding="utf-8") as tmp:
@@ -26,12 +25,10 @@ def _bash_n(text: str) -> bool:
     finally:
         path.unlink(missing_ok=True)
 
-
 def test_sh_suffix_maps_to_shell_spec() -> None:
     assert spec_for(SHELL_SAMPLE) is SHELL
     assert spec_for(Path("x.bash")) is SHELL
     assert spec_for(Path(".bashrc")) is SHELL
-
 
 def test_param_expansions_are_not_comments() -> None:
     source = "\n".join(
@@ -63,7 +60,6 @@ def test_param_expansions_are_not_comments() -> None:
     assert "# real comment" not in cleaned
     assert changes == 1
 
-
 def test_full_script_stays_valid_bash_after_strip() -> None:
     source = "\n".join(
         [
@@ -85,7 +81,6 @@ def test_full_script_stays_valid_bash_after_strip() -> None:
         assert '"$# args for $0"' in cleaned
         assert _bash_n(cleaned)
 
-
 def test_heredoc_body_is_untouched() -> None:
     source = "#!/bin/bash\ncat <<'EOF'\n# not a comment\n$#\nEOF\necho ok\n"
     result = CommentTool().transform(source, SHELL_SAMPLE)
@@ -93,12 +88,10 @@ def test_heredoc_body_is_untouched() -> None:
     assert "$#" in result.text
     assert result.changes == 0
 
-
 def test_unquoted_heredoc_and_tab_terminator() -> None:
     source = "cat <<-EOF\n  # kept\nEOF\n\techo end\n"
     result = CommentTool().transform(source, SHELL_SAMPLE)
     assert "# kept" in result.text
-
 
 def test_trailing_comment_removed_in_all_mode() -> None:
     result = CommentTool(mode=CommentMode.ALL).transform(
@@ -107,22 +100,18 @@ def test_trailing_comment_removed_in_all_mode() -> None:
     assert result.text == "echo ${#v}\n"
     assert result.changes == 1
 
-
 def test_hash_at_word_start_is_comment() -> None:
     result = CommentTool(mode=CommentMode.ALL).transform("v=1;# c\n", SHELL_SAMPLE)
     assert result.text.strip() == "v=1;"
-
 
 def test_hash_after_space_is_comment() -> None:
     result = CommentTool(mode=CommentMode.ALL).transform("echo a # c\n", SHELL_SAMPLE)
     assert result.text.strip() == "echo a"
 
-
 def test_single_quoted_hash_is_literal() -> None:
     result = CommentTool().transform("echo '# not comment'\necho ok\n", SHELL_SAMPLE)
     assert "'# not comment'" in result.text
     assert result.changes == 0
-
 
 def test_multiline_double_quote_with_hash_is_literal() -> None:
     source = 'msg="line1\n# still inside quotes"\necho "$msg"\n# real\necho done\n'
@@ -130,12 +119,10 @@ def test_multiline_double_quote_with_hash_is_literal() -> None:
     assert "# still inside quotes" in result.text
     assert "# real" not in result.text
 
-
 def test_shebang_always_kept() -> None:
     source = "#!/usr/bin/env bash\necho hi\n# gone\n"
     cleaned = CommentTool().transform(source, SHELL_SAMPLE).text
     assert cleaned.startswith("#!")
-
 
 def test_arithmetic_with_hash_stays_valid() -> None:
     source = "n=3\nlen=${#n}\nif [ $(( len > 0 )) -eq 1 ]; then echo \"$len\"; fi\n# comment\n"

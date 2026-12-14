@@ -60,7 +60,6 @@ Button.-success { background: #15803d; }
 .pill { background: #26264a; color: #c4b5fd; padding: 0 1; }
 """
 
-
 class TextKitApp(App[None]):
     """برنامه اصلی."""
 
@@ -85,7 +84,6 @@ class TextKitApp(App[None]):
         self.stats = Stats()
         self._results: dict[Path, FileResult] = {}
 
-    # ------------------------------------------------------------------ UI
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
         with Horizontal(id="body"):
@@ -121,7 +119,6 @@ class TextKitApp(App[None]):
         self._set_status("آماده · برای اسکن کلید r را بزنید")
         self.action_scan()
 
-    # -------------------------------------------------------------- actions
     def action_scan(self) -> None:
         if self.busy:
             return
@@ -161,7 +158,6 @@ class TextKitApp(App[None]):
         checkbox = self.query_one("#dry", Checkbox)
         checkbox.value = not checkbox.value
 
-    # -------------------------------------------------------------- helpers
     def _config(self) -> Config:
         return Config(
             dry_run=self.query_one("#dry", Checkbox).value,
@@ -233,7 +229,6 @@ class TextKitApp(App[None]):
             )
         )
 
-    # --------------------------------------------------------------- events
     @on(DataTable.RowHighlighted, "#files")
     def _preview(self, event: DataTable.RowHighlighted) -> None:
         if event.row_key is None or event.row_key.value is None:
@@ -279,9 +274,7 @@ class TextKitApp(App[None]):
         await asyncio.sleep(0)
         self.exit()
 
-
 def main() -> None:  # pragma: no cover
     TextKitApp().run()
-
 
 __all__ = ["TextKitApp", "main"]

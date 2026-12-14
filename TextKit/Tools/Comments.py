@@ -33,11 +33,9 @@ from ..Core.Tool import Tool, TransformResult
 
 Span = tuple[int, int]
 
-
 class CommentMode(StrEnum):
     FULL_LINE = "full-line"  # فقط خطوطی که کامنت خالص‌اند
     ALL = "all"  # کامنت‌های انتهای خط هم حذف شوند
-
 
 @dataclass(frozen=True, slots=True)
 class LangSpec:
@@ -49,11 +47,8 @@ class LangSpec:
     hash_is_comment: bool = False
     nested_blocks: bool = False
     keep_shebang: bool = False
-    # `'` در این زبان آپاستروف است، نه آغازگر رشته (پوسته / فایل‌های پیکربندی متنی)
     apostrophe_literal: bool = False
-    # توکن کامنت فقط در ابتدای خط یا پس از فاصله/تب کامنت است — نه داخل واژه/URL
     comment_needs_boundary: bool = False
-
 
 PYTHON = LangSpec("Python", hash_is_comment=True, triple_strings=True, keep_shebang=True)
 C_STYLE = LangSpec(
@@ -339,13 +334,11 @@ _LANG_BY_NAME: dict[str, LangSpec] = {
 
 _CODING_COOKIE = re.compile(r"^#.*?coding[:=]\s*([-\w.]+)")
 
-
 def spec_for(path: Path) -> LangSpec | None:
     name = path.name.lower()
     if name in _LANG_BY_NAME:
         return _LANG_BY_NAME[name]
     return _LANG_BY_SUFFIX.get(path.suffix.lower())
-
 
 def _find_comment_spans_shell(text: str) -> list[Span]:
     """اسکنر مخصوص پوسته.
@@ -367,7 +360,6 @@ def _find_comment_spans_shell(text: str) -> list[Span]:
         ch = text[i]
         top = stack[-1] if stack else ""
 
-        # ── بدنهٔ heredoc: همه‌چیز لفظی تا خط terminator ──
         if active_heredoc is not None:
             line_end = text.find("\n", i)
             line = text[i:] if line_end == -1 else text[i:line_end]
@@ -378,7 +370,6 @@ def _find_comment_spans_shell(text: str) -> list[Span]:
             prev = ""
             continue
 
-        # ── نقل‌قول تکی: همه‌چیز لفظی تا `'` (حتی newline) ──
         if top == "'":
             if ch == "'":
                 stack.pop()
@@ -386,7 +377,6 @@ def _find_comment_spans_shell(text: str) -> list[Span]:
             i += 1
             continue
 
-        # ── نقل‌قول دوتایی ──
         if top == '"':
             if ch == "\\":
                 i += 2
@@ -408,7 +398,6 @@ def _find_comment_spans_shell(text: str) -> list[Span]:
             i += 1
             continue
 
-        # ── backtick: لفظی تا backtick بسته (کامنت را حذف نمی‌کنیم: محافظه‌کارانه) ──
         if top == "`":
             if ch == "`":
                 stack.pop()
@@ -416,7 +405,6 @@ def _find_comment_spans_shell(text: str) -> list[Span]:
             i += 1
             continue
 
-        # ── زمینهٔ عادی (stack خالی یا "${"/"$(" یا "(") ──
         if ch == "\\":
             nxt = text[i + 1] if i + 1 < n else ""
             prev = "" if nxt in ("", "\n") else nxt
@@ -451,7 +439,6 @@ def _find_comment_spans_shell(text: str) -> list[Span]:
             continue
 
         if text.startswith("$((", i):
-            # محاسبات $(( )): کل آن لفظی است (# و << داخلش معنای کامنت/heredoc ندارند)
             depth = 2
             j = i + 3
             while j < n and depth:
@@ -527,7 +514,6 @@ def _find_comment_spans_shell(text: str) -> list[Span]:
 
     return spans
 
-
 def find_comment_spans(text: str, spec: LangSpec) -> list[Span]:
     """بازه‌های کامنت را پیدا می‌کند و رشته‌ها را نادیده می‌گیرد.
 
@@ -594,7 +580,6 @@ def find_comment_spans(text: str, spec: LangSpec) -> list[Span]:
 
     return spans
 
-
 def _find_block_end(text: str, start: int, opener: str, closer: str, nested: bool) -> int:
     depth = 1
     cursor = start + len(opener)
@@ -612,11 +597,9 @@ def _find_block_end(text: str, start: int, opener: str, closer: str, nested: boo
         cursor += 1
     return len(text)
 
-
 def _skip_string(text: str, start: int, spec: LangSpec) -> int:
     quote = text[start]
     if quote == "'" and spec.apostrophe_literal:
-        # در زبان‌های پیکربندی/پوسته، ' معمولاً آپاستروف است نه شروع رشته
         return start + 1
 
     triple = quote * 3
@@ -640,7 +623,6 @@ def _skip_string(text: str, start: int, spec: LangSpec) -> int:
         cursor += 1
     return len(text)
 
-
 def _skip_template_expr(text: str, start: int) -> int:
     depth = 1
     cursor = start
@@ -655,13 +637,11 @@ def _skip_template_expr(text: str, start: int) -> int:
         cursor += 1
     return cursor
 
-
 def _line_index(text: str) -> list[int]:
     starts = [0]
     for match in re.finditer("\n", text):
         starts.append(match.end())
     return starts
-
 
 def _locate(line_starts: list[int], offset: int) -> tuple[int, int]:
     low, high = 0, len(line_starts) - 1
@@ -672,7 +652,6 @@ def _locate(line_starts: list[int], offset: int) -> tuple[int, int]:
         else:
             high = mid - 1
     return low, offset - line_starts[low]
-
 
 def apply_spans(
     text: str,
@@ -714,7 +693,6 @@ def apply_spans(
             keeps_after = body[high:].strip()
 
             if not keeps_before and not keeps_after:
-                # خط کاملاً داخل کامنت است
                 if drop_empty_lines:
                     drop.add(row)
                 else:
@@ -747,7 +725,6 @@ def apply_spans(
         out.append(body + endings[row])
 
     return "".join(out), changes
-
 
 def strip_python(
     text: str, *, keep_docstrings: bool, drop_empty_lines: bool, mode: CommentMode
@@ -805,36 +782,29 @@ def strip_python(
         protected_lines=frozenset(protected),
     )
 
-
-# Directives that are *not* ordinary comments: deleting them breaks the build.
 _TS_DIRECTIVE = re.compile(r"\s*///\s*<(?:reference|amd-module|amd-dependency|lib-reference)\b")
 _TS_SUFFIXES = frozenset({".ts", ".tsx", ".mts", ".cts"})
 _PS_SUFFIXES = frozenset({".ps1", ".psm1", ".psd1"})
-
 
 def _protected_directive_lines(text: str, path: Path | None) -> frozenset[int]:
     """خطوطی که ظاهر کامنت دارند اما حذفشان کد را می‌شکند."""
     lines = text.splitlines()
     protected: set[int] = set()
 
-    # shebang باید اولین خط اسکریپت بماند (bash/sh/python/node/…)
     if lines and lines[0].startswith("#!"):
         protected.add(0)
 
-    # دستورهای کامپایل TypeScript (مثل next-env.d.ts) کامنت معمولی نیستند
     if path is not None and path.suffix.lower() in _TS_SUFFIXES:
         for index, line in enumerate(lines):
             if _TS_DIRECTIVE.match(line):
                 protected.add(index)
 
-    # #Requires در پاورشل کامنت نیست؛ حذفش نگهبان نسخه را از بین می‌برد
     if path is not None and path.suffix.lower() in _PS_SUFFIXES:
         for index, line in enumerate(lines):
             if line.lstrip().lower().startswith("#requires"):
                 protected.add(index)
 
     return frozenset(protected)
-
 
 def _header_lines_fallback(text: str) -> list[int]:
     protected: list[int] = []
@@ -844,14 +814,12 @@ def _header_lines_fallback(text: str) -> list[int]:
             protected.append(index)
     return protected
 
-
 def _offset(text: str, lines: list[str], position: tuple[int, int]) -> int:
     row, col = position
     if row <= 0:
         return 0
     base = sum(len(line) for line in lines[: row - 1])
     return min(base + col, len(text))
-
 
 class CommentTool(Tool):
     name = "comments"
@@ -899,7 +867,6 @@ class CommentTool(Tool):
             return TransformResult(text, 0)
         return TransformResult(cleaned, changes, f"{changes} کامنت حذف شد ({spec.name})")
 
-
 def coverage_report() -> dict[str, object]:
     """گزارش پوشش: کدام پسوندها کامنت‌شان پشتیبانی می‌شود و کدام نه."""
     from ..Core.Kinds import PLAIN_TEXT_EXTENSIONS
@@ -914,12 +881,10 @@ def coverage_report() -> dict[str, object]:
         "text_only": text_only,
     }
 
-
 def supported_languages() -> list[str]:
     return sorted(
         {spec.name for spec in _LANG_BY_SUFFIX.values()} | {s.name for s in _LANG_BY_NAME.values()}
     )
-
 
 __all__ = [
     "CommentMode",

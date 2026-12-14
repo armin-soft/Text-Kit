@@ -24,10 +24,8 @@ OUTCOME_STYLE = {
     Outcome.FAILED: ("✗", "bold red"),
 }
 
-
 def make_console(*, quiet: bool = False, force_terminal: bool | None = None) -> Console:
     return Console(quiet=quiet, force_terminal=force_terminal, highlight=False, soft_wrap=False)
-
 
 def banner(console: Console, version: str) -> None:
     text = Text()
@@ -35,7 +33,6 @@ def banner(console: Console, version: str) -> None:
     text.append(f" v{version}  ", style="dim")
     text.append("پاک‌سازی متن و کد — نسل ۲۰۲۶", style="italic #a78bfa")
     console.print(Panel(text, border_style="#6d28d9", padding=(0, 1)))
-
 
 def progress_bar(console: Console, total: int) -> Progress:
     return Progress(
@@ -47,7 +44,6 @@ def progress_bar(console: Console, total: int) -> Progress:
         console=console,
         transient=True,
     )
-
 
 def result_line(result: FileResult, *, root: str = "") -> Text:
     icon, style = OUTCOME_STYLE[result.outcome]
@@ -65,7 +61,6 @@ def result_line(result: FileResult, *, root: str = "") -> Text:
         line.append(f"  ({result.detail})", style="red")
     return line
 
-
 def summary_panel(console: Console, stats: Stats, *, dry_run: bool) -> None:
     table = Table.grid(padding=(0, 2))
     table.add_column(justify="right", style="dim")
@@ -81,7 +76,6 @@ def summary_panel(console: Console, stats: Stats, *, dry_run: bool) -> None:
     title = "حالت آزمایشی (dry-run)" if dry_run else "خلاصه اجرا"
     console.print(Panel(table, title=title, border_style="green" if stats.failed == 0 else "red"))
 
-
 def failure_table(console: Console, stats: Stats) -> None:
     if not stats.failed:
         return
@@ -91,7 +85,6 @@ def failure_table(console: Console, stats: Stats) -> None:
     for result in stats.failures:
         table.add_row(str(result.path), result.detail or result.message)
     console.print(table)
-
 
 __all__ = [
     "banner",

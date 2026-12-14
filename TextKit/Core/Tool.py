@@ -22,13 +22,11 @@ from .Result import FileResult, Outcome, Stats
 
 ProgressCallback = Callable[[FileResult], None]
 
-
 @dataclass(frozen=True, slots=True)
 class TransformResult:
     text: str
     changes: int
     note: str = ""
-
 
 class Tool(ABC):
     """پایه همه ابزارهای TextKit."""
@@ -40,7 +38,6 @@ class Tool(ABC):
     def __init__(self, config: Config | None = None) -> None:
         self.config = config or Config()
 
-    # ------------------------------------------------------------------ API
     @abstractmethod
     def transform(self, text: str, path: Path | None = None) -> TransformResult:
         """متن را تبدیل می‌کند و نتیجه + تعداد تغییر را برمی‌گرداند."""
@@ -52,13 +49,11 @@ class Tool(ABC):
     def describe(self) -> dict[str, object]:
         return {"name": self.name, "title": self.title, "description": self.description}
 
-    # -------------------------------------------------------------- helpers
     def preview(self, text: str, *, lines: int = 6) -> str:
         if not text:
             return ""
         head = text.splitlines()[:lines]
         return "\n".join(head)
-
 
 def discover_files(roots: Iterable[Path], config: Config, tool: Tool) -> list[Path]:
     """پیمایش مسیرها و برگرداندن فایل‌های قابل پردازش (بدون تکرار)."""
@@ -87,14 +82,12 @@ def discover_files(roots: Iterable[Path], config: Config, tool: Tool) -> list[Pa
 
     return [p for p in found if p.exists() and p.is_file()]
 
-
 def _walk(root: Path, excluded_dirs: frozenset[str], follow_symlinks: bool) -> Iterator[Path]:
     for dirpath, dirnames, filenames in os.walk(root, followlinks=follow_symlinks):
         dirnames[:] = sorted(d for d in dirnames if d not in excluded_dirs)
         base = Path(dirpath)
         for filename in sorted(filenames):
             yield base / filename
-
 
 def guard_binary(path: Path, tool: Tool) -> bool:
     """آیا این فایل مجاز به پردازش است؟
@@ -109,7 +102,6 @@ def guard_binary(path: Path, tool: Tool) -> bool:
     if kind == "binary":
         return False
     return not is_binary(path)
-
 
 def process_file(path: Path, tool: Tool) -> FileResult:
     """یک فایل را می‌خواند، تبدیل می‌کند و در صورت نیاز می‌نویسد."""
@@ -165,7 +157,6 @@ def process_file(path: Path, tool: Tool) -> FileResult:
             duration_ms=_ms(started),
         )
 
-
 def run_tool(
     tool: Tool,
     roots: Iterable[Path],
@@ -194,10 +185,8 @@ def run_tool(
     stats.duration_ms = _ms(started)
     return stats
 
-
 def _ms(started: float) -> float:
     return (time.perf_counter() - started) * 1000
-
 
 __all__ = [
     "ProgressCallback",

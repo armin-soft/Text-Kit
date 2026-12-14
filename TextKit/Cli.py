@@ -28,12 +28,10 @@ app = typer.Typer(
 
 ROOT_HELP = "مسیر فایل یا پوشه (پیش‌فرض: پوشه جاری)."
 
-
 def _version(value: bool) -> None:
     if value:
         typer.echo(f"textkit {__version__}")
         raise typer.Exit()
-
 
 def _build_config(
     roots: list[Path],
@@ -55,7 +53,6 @@ def _build_config(
     if encoding:
         overrides["encodings"] = tuple(encoding)
     return base.merged(**overrides)
-
 
 def _execute(tool: Tool, roots: list[Path], *, as_json: bool, quiet: bool) -> NoReturn:
     """اجرای ابزار با نمایش پیشرفت/خلاصه یا خروجی JSON."""
@@ -100,11 +97,9 @@ def _execute(tool: Tool, roots: list[Path], *, as_json: bool, quiet: bool) -> No
 
     raise typer.Exit(1 if stats.failed else 0)
 
-
 @app.callback()
 def main_callback() -> None:
     """TextKit — ابزارهای پاک‌سازی متن و کد."""
-
 
 @app.command("zwnj")
 def zwnj_cmd(
@@ -139,7 +134,6 @@ def zwnj_cmd(
     )
     _execute(ZwnjTool(config, mode=mode), targets, as_json=json_out, quiet=quiet)
 
-
 @app.command("emoji")
 def emoji_cmd(
     roots: Annotated[list[Path] | None, typer.Argument(help=ROOT_HELP)] = None,
@@ -165,7 +159,6 @@ def emoji_cmd(
     from .Tools.Emoji import EmojiSpacingTool
 
     _execute(EmojiSpacingTool(config), targets, as_json=json_out, quiet=quiet)
-
 
 @app.command("blank-lines")
 def blank_lines_cmd(
@@ -194,7 +187,6 @@ def blank_lines_cmd(
     tool = BlankLineTool(config, mode=mode, max_blank=max_blank)
     _execute(tool, targets, as_json=json_out, quiet=quiet)
 
-
 @app.command("comments")
 def comments_cmd(
     roots: Annotated[list[Path] | None, typer.Argument(help=ROOT_HELP)] = None,
@@ -221,7 +213,6 @@ def comments_cmd(
     )
     tool = CommentTool(config, mode=mode, keep_docstrings=keep_docstrings)
     _execute(tool, targets, as_json=json_out, quiet=quiet)
-
 
 @app.command("all")
 def all_cmd(
@@ -265,7 +256,6 @@ def all_cmd(
         failure_table(console, total)
     raise typer.Exit(1 if total.failed else 0)
 
-
 @app.command("tui")
 def tui_cmd(
     root: Annotated[Path | None, typer.Argument(help="پوشه‌ای که در TUI باز شود")] = None,
@@ -281,7 +271,6 @@ def tui_cmd(
         raise typer.Exit(4) from exc
 
     TextKitApp(root=root or Path.cwd(), dry_run=dry_run).run()
-
 
 @app.command("info")
 def info_cmd(
@@ -323,7 +312,6 @@ def info_cmd(
         f"[dim]فرمت‌های داده‌ای بدون کامنت (عمداً دست‌نخورده):[/] {len(coverage['text_only'])}"
     )
 
-
 @app.command("config")
 def config_cmd(
     path: Annotated[Path | None, typer.Option("--config", "-c")] = None,
@@ -332,13 +320,11 @@ def config_cmd(
     config = load_config(path)
     typer.echo(json.dumps(config.to_dict(), ensure_ascii=False, indent=2))
 
-
 def _handle(exc: Exception) -> NoReturn:
     if isinstance(exc, TextKitError):
         typer.secho(exc.formatted, err=True, fg=typer.colors.RED)
         raise typer.Exit(exc.exit_code) from exc
     raise exc
-
 
 if __name__ == "__main__":  # pragma: no cover
     app()

@@ -7,13 +7,11 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
-
 class Outcome(StrEnum):
     CHANGED = "changed"
     UNCHANGED = "unchanged"
     SKIPPED = "skipped"
     FAILED = "failed"
-
 
 @dataclass(frozen=True, slots=True)
 class FileResult:
@@ -39,7 +37,6 @@ class FileResult:
             "detail": self.detail,
             "duration_ms": round(self.duration_ms, 2),
         }
-
 
 @dataclass(slots=True)
 class Stats:
@@ -93,6 +90,5 @@ class Stats:
             },
             "results": [r.to_dict() for r in self.results],
         }
-
 
 __all__ = ["FileResult", "Outcome", "Stats"]

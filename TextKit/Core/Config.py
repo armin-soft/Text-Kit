@@ -55,7 +55,6 @@ DEFAULT_EXCLUDED_FILES: frozenset[str] = frozenset(
     }
 )
 
-
 @dataclass(frozen=True, slots=True)
 class Config:
     """تنظیمات مشترک همه ابزارها."""
@@ -98,7 +97,6 @@ class Config:
             "follow_symlinks": self.follow_symlinks,
         }
 
-
 def _coerce(raw: dict[str, object]) -> Config:
     data: dict[str, object] = {}
     for key in ("excluded_dirs", "excluded_files"):
@@ -114,7 +112,6 @@ def _coerce(raw: dict[str, object]) -> Config:
             data[key] = value
     return Config(**data)  # type: ignore[arg-type]
 
-
 def find_config_file(start: Path | None = None) -> Path | None:
     """نزدیک‌ترین فایل پیکربندی را از `start` به سمت بالا جست‌وجو می‌کند."""
     current = (start or Path.cwd()).resolve()
@@ -124,7 +121,6 @@ def find_config_file(start: Path | None = None) -> Path | None:
             if candidate.is_file():
                 return candidate
     return None
-
 
 def load_config(path: Path | None = None, *, search_from: Path | None = None) -> Config:
     """پیکربندی را می‌خواند؛ در نبود فایل، مقادیر پیش‌فرض برمی‌گردد."""
@@ -144,7 +140,6 @@ def load_config(path: Path | None = None, *, search_from: Path | None = None) ->
     if not isinstance(section, dict):
         raise ConfigError("ساختار فایل پیکربندی معتبر نیست", hint="بخش [textkit] باید جدول باشد")
     return _coerce(section)
-
 
 __all__ = [
     "CONFIG_FILENAMES",

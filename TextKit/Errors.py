@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-
 class TextKitError(Exception):
     """ریشه همه خطاهای TextKit."""
 
@@ -21,30 +20,25 @@ class TextKitError(Exception):
     def formatted(self) -> str:
         return f"{self.message}\nراهنما: {self.hint}" if self.hint else self.message
 
-
 class DecodingError(TextKitError):
     """کدگذاری فایل قابل تشخیص نبود."""
 
     exit_code = 2
-
 
 class UnsupportedFileError(TextKitError):
     """نوع فایل پشتیبانی نمی‌شود."""
 
     exit_code = 3
 
-
 class ConfigError(TextKitError):
     """خطا در خواندن/اعتبارسنجی پیکربندی."""
 
     exit_code = 4
 
-
 class UserAbort(TextKitError):
     """کاربر عملیات را لغو کرد."""
 
     exit_code = 130
-
 
 __all__ = [
     "ConfigError",
