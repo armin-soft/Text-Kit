@@ -21,6 +21,15 @@ ADOC_SUFFIXES = frozenset({".adoc", ".asciidoc", ".asc"})
 TEX_SUFFIXES = frozenset({".tex", ".latex", ".ltx"})
 HTML_SUFFIXES = frozenset({".html", ".htm", ".xhtml", ".vue", ".svelte", ".astro"})
 
+SENSITIVE_SUFFIXES = frozenset(
+    {
+        ".diff", ".patch", ".rej", ".orig", ".csv", ".tsv", ".psv", ".ssv", ".tab",
+        ".srt", ".vtt", ".ass", ".ssa", ".sbv", ".ics", ".vcf", ".lock", ".sum",
+        ".rtf", ".jsonl", ".ndjson", ".arff", ".bed", ".gff", ".gff3", ".gtf",
+        ".sam", ".fastq", ".fq", ".fasta", ".fa",
+    }
+)
+
 _MD_FENCE_OPEN = re.compile(r"^(?P<fence>`{3,}|~{3,})(?P<info>.*)$")
 _RST_DIRECTIVE = re.compile(
     r"^(?P<indent>\s*)\.\.\s+(?:code-block|sourcecode|code|literalinclude)::"
@@ -93,13 +102,17 @@ class _FenceTracker:
             return True
 
         if self._kind == "tex":
-            if _TEX_END.search(line):
+            end = _TEX_END.search(line)
+            if end and end.group("env").rstrip("*") == self._env.rstrip("*"):
                 self._kind = None
             return True
 
         if self._kind == "html":
-            if _HTML_PRE_CLOSE.search(line):
+            self._html_depth += len(_HTML_PRE_OPEN.findall(line))
+            self._html_depth -= len(_HTML_PRE_CLOSE.findall(line))
+            if self._html_depth <= 0:
                 self._kind = None
+                self._html_depth = 0
             return True
 
         if self._suffix in MD_SUFFIXES and (found := _MD_FENCE_OPEN.match(stripped)):
@@ -114,10 +127,15 @@ class _FenceTracker:
             self._kind = "adoc"
             return True
         if self._suffix in TEX_SUFFIXES and (found := _TEX_BEGIN.search(line)):
-            self._kind, self._env = "tex", found.group("env")
+            end = _TEX_END.search(line, found.end())
+            if not (end and end.group("env").rstrip("*") == found.group("env").rstrip("*")):
+                self._kind, self._env = "tex", found.group("env")
             return True
         if self._suffix in HTML_SUFFIXES and _HTML_PRE_OPEN.search(line):
-            self._kind = "html"
+            depth = len(_HTML_PRE_OPEN.findall(line)) - len(_HTML_PRE_CLOSE.findall(line))
+            if depth > 0:
+                self._kind = "html"
+                self._html_depth = depth
             return True
 
         return was_inside
@@ -140,7 +158,14 @@ class BlankLineTool(Tool):
         self.max_blank = max(0, max_blank)
         self.trim_blank_whitespace = trim_blank_whitespace
 
+    def accepts(self, path: Path) -> bool:
+        if path.suffix.lower() in SENSITIVE_SUFFIXES:
+            return False
+        return super().accepts(path)
+
     def transform(self, text: str, path: Path | None = None) -> TransformResult:
+        if path is not None and path.suffix.lower() in SENSITIVE_SUFFIXES:
+            return TransformResult(text, 0, "فرمت حساس به خط خالی — دست‌نخورده")
         if not text:
             return TransformResult(text, 0)
 
@@ -186,4 +211,4 @@ class BlankLineTool(Tool):
             note += f" · {trimmed} خط خالی از فاصله پاک شد"
         return TransformResult("".join(output), total, note)
 
-__all__ = ["BlankLineMode", "BlankLineTool", "iter_lines", "split_ending"]
+__all__ = ["SENSITIVE_SUFFIXES", "BlankLineMode", "BlankLineTool", "iter_lines", "split_ending"]

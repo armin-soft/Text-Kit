@@ -39,6 +39,24 @@ DEFAULT_EXCLUDED_DIRS: frozenset[str] = frozenset(
         ".idea",
         ".vscode",
         "site-packages",
+        ".tox",
+        ".nox",
+        "htmlcov",
+        ".terraform",
+        ".gradle",
+        ".dart_tool",
+        ".pub-cache",
+        ".stack-work",
+        ".cache",
+        ".parcel-cache",
+        ".svelte-kit",
+        ".astro",
+        ".vercel",
+        ".netlify",
+        ".angular",
+        "bower_components",
+        "Pods",
+        "DerivedData",
     }
 )
 
@@ -52,6 +70,16 @@ DEFAULT_EXCLUDED_FILES: frozenset[str] = frozenset(
         "Cargo.lock",
         "go.sum",
         "composer.lock",
+        "Pipfile.lock",
+        "Gemfile.lock",
+        "Podfile.lock",
+        "mix.lock",
+        "pubspec.lock",
+        "deno.lock",
+        "flake.lock",
+        "bun.lock",
+        "bun.lockb",
+        "gradle.lockfile",
     }
 )
 
@@ -98,23 +126,58 @@ class Config:
         }
 
 def _coerce(raw: dict[str, object]) -> Config:
+    known = {
+        "excluded_dirs", "excluded_files", "encodings", "workers", "chunk_size",
+        "dry_run", "backup", "verbose", "follow_symlinks",
+    }
+    unknown = sorted(set(raw) - known)
+    if unknown:
+        raise ConfigError(
+            f"کلید ناشناخته در پیکربندی: {', '.join(unknown)}",
+            hint=f"کلیدهای مجاز: {', '.join(sorted(known))}",
+        )
     data: dict[str, object] = {}
     for key in ("excluded_dirs", "excluded_files"):
-        if isinstance(value := raw.get(key), list):
-            data[key] = frozenset(str(v) for v in value)
-    if isinstance(encodings := raw.get("encodings"), list):
+        if key in raw:
+            value = raw[key]
+            if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+                raise ConfigError(f"پیکربندی {key} باید فهرستی از رشته‌ها باشد")
+            data[key] = frozenset(value)
+    if "encodings" in raw:
+        encodings = raw["encodings"]
+        if (
+            not isinstance(encodings, list)
+            or not encodings
+            or not all(isinstance(v, str) and v for v in encodings)
+        ):
+            raise ConfigError("پیکربندی encodings باید فهرست غیرخالی از نام کدگذاری‌ها باشد")
+        import codecs
+
+        for name in encodings:
+            try:
+                codecs.lookup(str(name))
+            except LookupError as exc:
+                raise ConfigError(f"کدگذاری ناشناخته در پیکربندی: {name}") from exc
         data["encodings"] = tuple(str(v) for v in encodings)
-    for key in ("workers", "chunk_size"):
-        if isinstance(value := raw.get(key), int):
+    for key, minimum in (("workers", 0), ("chunk_size", 1024)):
+        if key in raw:
+            value = raw[key]
+            if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+                raise ConfigError(f"پیکربندی {key} باید عدد صحیح >= {minimum} باشد")
             data[key] = value
     for key in ("dry_run", "backup", "verbose", "follow_symlinks"):
-        if isinstance(value := raw.get(key), bool):
+        if key in raw:
+            value = raw[key]
+            if not isinstance(value, bool):
+                raise ConfigError(f"پیکربندی {key} باید true/false باشد")
             data[key] = value
     return Config(**data)  # type: ignore[arg-type]
 
 def find_config_file(start: Path | None = None) -> Path | None:
     """نزدیک‌ترین فایل پیکربندی را از `start` به سمت بالا جست‌وجو می‌کند."""
     current = (start or Path.cwd()).resolve()
+    if current.is_file():
+        current = current.parent
     for directory in (current, *current.parents):
         for name in CONFIG_FILENAMES:
             candidate = directory / name

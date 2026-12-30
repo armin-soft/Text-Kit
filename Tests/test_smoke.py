@@ -16,7 +16,7 @@ from TextKit.Tools.Emoji import EmojiSpacingTool
 from TextKit.Tools.Zwnj import ZwnjMode, ZwnjTool
 
 def test_version() -> None:
-    assert TextKit.__version__ == "13.2.0"
+    assert TextKit.__version__ == "14.0.0"
 
 def test_registry_has_four_tools() -> None:
     assert set(tool_names()) == {"zwnj", "emoji", "blank-lines", "comments"}

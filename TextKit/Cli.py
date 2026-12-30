@@ -9,7 +9,7 @@ from typing import Annotated, Any, NoReturn
 import typer
 
 from . import __version__
-from .Core import Config, Tool, create, create_all, load_config, run_tool, tool_names
+from .Core import Config, Tool, create, create_chain, load_config, run_tool, tool_names
 from .Core.Kinds import supported_extensions
 from .Core.Result import Stats
 from .Errors import TextKitError
@@ -20,7 +20,7 @@ from .Ui import banner, failure_table, make_console, progress_bar, result_line, 
 
 app = typer.Typer(
     name="textkit",
-    help="TextKit — پاک‌سازی متن و کد با رابط مدرن. نسل ۱۳ (۲۰۲۶).",
+    help="TextKit — پاک‌سازی متن و کد با رابط مدرن. نسل ۱۴ (۲۰۲۷).",
     add_completion=True,
     no_args_is_help=True,
     rich_markup_mode="rich",
@@ -43,7 +43,15 @@ def _build_config(
     config_file: Path | None,
     encoding: list[str] | None,
 ) -> Config:
-    base = load_config(config_file, search_from=roots[0] if roots else None)
+    for root in roots:
+        if not root.expanduser().exists():
+            typer.secho(f"مسیر وجود ندارد: {root}", err=True, fg=typer.colors.RED)
+            raise typer.Exit(2)
+    try:
+        base = load_config(config_file, search_from=roots[0] if roots else None)
+    except TextKitError as exc:
+        typer.secho(exc.formatted, err=True, fg=typer.colors.RED)
+        raise typer.Exit(exc.exit_code) from exc
     overrides: dict[str, object] = {
         "dry_run": dry_run,
         "backup": backup,
@@ -79,14 +87,28 @@ def _execute(tool: Tool, roots: list[Path], *, as_json: bool, quiet: bool) -> No
             f"[dim]ریشه:[/] {' · '.join(str(r) for r in roots)}  "
             f"[dim]·[/]  {len(files)} فایل  [dim]·[/]  {tool.title}"
         )
+        workers = min(tool.config.max_workers, max(1, len(files)))
         with progress_bar(console, len(files)) as progress:
             task = progress.add_task(tool.title, total=len(files))
-            for path in files:
-                result = process_file(path, tool)
-                stats.add(result)
-                if tool.config.verbose or result.outcome.value in {"changed", "failed"}:
-                    progress.console.print(result_line(result, root=str(roots[0])))
-                progress.advance(task)
+            if workers == 1:
+                results = (process_file(path, tool) for path in files)
+                for result in results:
+                    stats.add(result)
+                    if tool.config.verbose or result.outcome.value in {"changed", "failed"}:
+                        progress.console.print(result_line(result, root=str(roots[0])))
+                    progress.advance(task)
+            else:
+                from concurrent.futures import ThreadPoolExecutor, as_completed
+
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    futures = [pool.submit(process_file, path, tool) for path in files]
+                    for future in as_completed(futures):
+                        result = future.result()
+                        stats.add(result)
+                        if tool.config.verbose or result.outcome.value in {"changed", "failed"}:
+                            progress.console.print(result_line(result, root=str(roots[0])))
+                        progress.advance(task)
+                stats.results.sort(key=lambda r: str(r.path))
         stats.duration_ms = (time.perf_counter() - started) * 1000
 
     if as_json:
@@ -98,7 +120,12 @@ def _execute(tool: Tool, roots: list[Path], *, as_json: bool, quiet: bool) -> No
     raise typer.Exit(1 if stats.failed else 0)
 
 @app.callback()
-def main_callback() -> None:
+def main_callback(
+    version: Annotated[
+        bool,
+        typer.Option("--version", "-V", help="نمایش نسخه", callback=_version, is_eager=True),
+    ] = False,
+) -> None:
     """TextKit — ابزارهای پاک‌سازی متن و کد."""
 
 @app.command("zwnj")
@@ -115,7 +142,7 @@ def zwnj_cmd(
     dry_run: Annotated[bool, typer.Option("--dry-run", "-n", help="فقط نمایش، بدون نوشتن")] = False,
     backup: Annotated[bool, typer.Option("--backup", "-b", help="ساخت نسخه پشتیبان .bak")] = False,
     verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False,
-    workers: Annotated[int, typer.Option("--workers", "-w", help="0 = خودکار")] = 0,
+    workers: Annotated[int, typer.Option("--workers", "-w", help="0 = خودکار", min=0)] = 0,
     encoding: Annotated[list[str] | None, typer.Option("--encoding", "-e")] = None,
     config_file: Annotated[Path | None, typer.Option("--config", "-c")] = None,
     json_out: Annotated[bool, typer.Option("--json", help="خروجی JSON ماشین‌خوان")] = False,
@@ -140,7 +167,8 @@ def emoji_cmd(
     dry_run: Annotated[bool, typer.Option("--dry-run", "-n")] = False,
     backup: Annotated[bool, typer.Option("--backup", "-b")] = False,
     verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False,
-    workers: Annotated[int, typer.Option("--workers", "-w")] = 0,
+    workers: Annotated[int, typer.Option("--workers", "-w", min=0)] = 0,
+    encoding: Annotated[list[str] | None, typer.Option("--encoding", "-e")] = None,
     config_file: Annotated[Path | None, typer.Option("--config", "-c")] = None,
     json_out: Annotated[bool, typer.Option("--json")] = False,
     quiet: Annotated[bool, typer.Option("--quiet", "-q")] = False,
@@ -154,7 +182,7 @@ def emoji_cmd(
         verbose=verbose,
         workers=workers,
         config_file=config_file,
-        encoding=None,
+        encoding=encoding,
     )
     from .Tools.Emoji import EmojiSpacingTool
 
@@ -164,11 +192,12 @@ def emoji_cmd(
 def blank_lines_cmd(
     roots: Annotated[list[Path] | None, typer.Argument(help=ROOT_HELP)] = None,
     mode: Annotated[BlankLineMode, typer.Option("--mode", "-m")] = BlankLineMode.COLLAPSE,
-    max_blank: Annotated[int, typer.Option("--max-blank", help="حداکثر خط خالی مجاز")] = 1,
+    max_blank: Annotated[int, typer.Option("--max-blank", help="حداکثر خط خالی مجاز", min=0)] = 1,
     dry_run: Annotated[bool, typer.Option("--dry-run", "-n")] = False,
     backup: Annotated[bool, typer.Option("--backup", "-b")] = False,
     verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False,
-    workers: Annotated[int, typer.Option("--workers", "-w")] = 0,
+    workers: Annotated[int, typer.Option("--workers", "-w", min=0)] = 0,
+    encoding: Annotated[list[str] | None, typer.Option("--encoding", "-e")] = None,
     config_file: Annotated[Path | None, typer.Option("--config", "-c")] = None,
     json_out: Annotated[bool, typer.Option("--json")] = False,
     quiet: Annotated[bool, typer.Option("--quiet", "-q")] = False,
@@ -182,7 +211,7 @@ def blank_lines_cmd(
         verbose=verbose,
         workers=workers,
         config_file=config_file,
-        encoding=None,
+        encoding=encoding,
     )
     tool = BlankLineTool(config, mode=mode, max_blank=max_blank)
     _execute(tool, targets, as_json=json_out, quiet=quiet)
@@ -195,12 +224,13 @@ def comments_cmd(
     dry_run: Annotated[bool, typer.Option("--dry-run", "-n")] = False,
     backup: Annotated[bool, typer.Option("--backup", "-b")] = False,
     verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False,
-    workers: Annotated[int, typer.Option("--workers", "-w")] = 0,
+    workers: Annotated[int, typer.Option("--workers", "-w", min=0)] = 0,
+    encoding: Annotated[list[str] | None, typer.Option("--encoding", "-e")] = None,
     config_file: Annotated[Path | None, typer.Option("--config", "-c")] = None,
     json_out: Annotated[bool, typer.Option("--json")] = False,
     quiet: Annotated[bool, typer.Option("--quiet", "-q")] = False,
 ) -> None:
-    """حذف کامنت‌های کد (۳۰+ زبان، امن نسبت به رشته‌ها)."""
+    """حذف کامنت‌های کد (همه فرمت‌های شناخته‌شده، امن نسبت به رشته‌ها)."""
     targets = roots or [Path.cwd()]
     config = _build_config(
         targets,
@@ -209,7 +239,7 @@ def comments_cmd(
         verbose=verbose,
         workers=workers,
         config_file=config_file,
-        encoding=None,
+        encoding=encoding,
     )
     tool = CommentTool(config, mode=mode, keep_docstrings=keep_docstrings)
     _execute(tool, targets, as_json=json_out, quiet=quiet)
@@ -220,12 +250,13 @@ def all_cmd(
     dry_run: Annotated[bool, typer.Option("--dry-run", "-n")] = False,
     backup: Annotated[bool, typer.Option("--backup", "-b")] = False,
     verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False,
-    workers: Annotated[int, typer.Option("--workers", "-w")] = 0,
+    workers: Annotated[int, typer.Option("--workers", "-w", min=0)] = 0,
+    encoding: Annotated[list[str] | None, typer.Option("--encoding", "-e")] = None,
     config_file: Annotated[Path | None, typer.Option("--config", "-c")] = None,
     json_out: Annotated[bool, typer.Option("--json")] = False,
     quiet: Annotated[bool, typer.Option("--quiet", "-q")] = False,
 ) -> None:
-    """اجرای زنجیره‌ای همه ابزارها روی یک مسیر."""
+    """اجرای زنجیره‌ای همه ابزارها در یک پاس (zwnj ← emoji ← blank-lines ← comments)."""
     targets = roots or [Path.cwd()]
     config = _build_config(
         targets,
@@ -234,27 +265,9 @@ def all_cmd(
         verbose=verbose,
         workers=workers,
         config_file=config_file,
-        encoding=None,
+        encoding=encoding,
     )
-    console = make_console(quiet=quiet or json_out)
-    if not json_out and not quiet:
-        banner(console, __version__)
-
-    total = Stats()
-    for tool in create_all(config):
-        if not json_out and not quiet:
-            console.rule(f"[bold #a78bfa]{tool.title}")
-        partial = run_tool(tool, targets)
-        for result in partial.results:
-            total.add(result)
-        total.duration_ms += partial.duration_ms
-
-    if json_out:
-        typer.echo(json.dumps(total.to_dict(), ensure_ascii=False, indent=2))
-    else:
-        summary_panel(console, total, dry_run=config.dry_run)
-        failure_table(console, total)
-    raise typer.Exit(1 if total.failed else 0)
+    _execute(create_chain(config), targets, as_json=json_out, quiet=quiet)
 
 @app.command("tui")
 def tui_cmd(
@@ -309,7 +322,10 @@ def info_cmd(
         f"[dim]نام‌های ویژه:[/] {len(coverage['special_names'])}"
     )
     console.print(
-        f"[dim]فرمت‌های داده‌ای بدون کامنت (عمداً دست‌نخورده):[/] {len(coverage['text_only'])}"
+        f"[dim]فرمت‌های بدون کامنت (ابزار کامنت دستشان نمی‌زند، بقیه ابزارها کار می‌کنند):[/] "
+        f"{len(coverage['no_comment'])} · "
+        f"[dim]فرمت دودویی شناخته‌شده (هرگز پردازش نمی‌شود):[/] "
+        f"{len(coverage['binary_extensions'])}"
     )
 
 @app.command("config")
@@ -317,14 +333,12 @@ def config_cmd(
     path: Annotated[Path | None, typer.Option("--config", "-c")] = None,
 ) -> None:
     """نمایش پیکربندی مؤثر."""
-    config = load_config(path)
-    typer.echo(json.dumps(config.to_dict(), ensure_ascii=False, indent=2))
-
-def _handle(exc: Exception) -> NoReturn:
-    if isinstance(exc, TextKitError):
+    try:
+        config = load_config(path)
+    except TextKitError as exc:
         typer.secho(exc.formatted, err=True, fg=typer.colors.RED)
         raise typer.Exit(exc.exit_code) from exc
-    raise exc
+    typer.echo(json.dumps(config.to_dict(), ensure_ascii=False, indent=2))
 
 if __name__ == "__main__":  # pragma: no cover
     app()

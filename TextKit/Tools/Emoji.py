@@ -20,7 +20,8 @@ from ..Core.Config import Config
 from ..Core.Tool import Tool, TransformResult
 
 EMOJI_CLUSTER = regex.compile(
-    r"^(?:\p{Regional_Indicator}{2}|[\p{Emoji_Presentation}\p{Extended_Pictographic}])",
+    r"^(?:\p{Regional_Indicator}{2}|[0-9#*]\uFE0F?\u20E3"
+    r"|[\p{Emoji_Presentation}\p{Extended_Pictographic}])",
 )
 GRAPHEMES = regex.compile(r"\X")
 WHITESPACE_RUN = regex.compile(r"[ \t]+")

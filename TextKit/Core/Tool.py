@@ -17,7 +17,7 @@ from pathlib import Path
 
 from .Config import Config
 from .Io import is_binary, read_text_file, write_text_file
-from .Kinds import ALWAYS_TEXT_KINDS, classify, is_known_text
+from .Kinds import classify
 from .Result import FileResult, Outcome, Stats
 
 ProgressCallback = Callable[[FileResult], None]
@@ -43,8 +43,18 @@ class Tool(ABC):
         """متن را تبدیل می‌کند و نتیجه + تعداد تغییر را برمی‌گرداند."""
 
     def accepts(self, path: Path) -> bool:
-        """آیا این فایل در محدوده ابزار است؟"""
-        return is_known_text(path)
+        """آیا این فایل در محدوده ابزار است؟
+
+        فرمت متنی شناخته‌شده: بله. پسوند دودویی شناخته‌شده: هرگز.
+        پسوند ناشناخته/بدون پسوند: با کاوش محتوایی — هر فایل متنی با
+        هر فرمت پردازش می‌شود و فایل دودویی رد می‌شود.
+        """
+        kind = classify(path)
+        if kind.is_text:
+            return True
+        if kind.kind == "binary":
+            return False
+        return path.is_file() and not is_binary(path)
 
     def describe(self) -> dict[str, object]:
         return {"name": self.name, "title": self.title, "description": self.description}
@@ -71,7 +81,13 @@ def discover_files(roots: Iterable[Path], config: Config, tool: Tool) -> list[Pa
             continue
 
         for file_path in candidates:
-            if file_path.name in excluded_files:
+            if file_path.name in excluded_files or _is_excluded_name(file_path.name):
+                continue
+            if (
+                not config.follow_symlinks
+                and file_path != root
+                and file_path.is_symlink()
+            ):
                 continue
             key = file_path.resolve()
             if key in found:
@@ -82,9 +98,19 @@ def discover_files(roots: Iterable[Path], config: Config, tool: Tool) -> list[Pa
 
     return [p for p in found if p.exists() and p.is_file()]
 
+def _is_excluded_name(name: str) -> bool:
+    """فایل‌هایی که پردازش خودکارشان خطرناک/بی‌معناست: پشتیبان، minified، source-map."""
+    lower = name.lower()
+    return lower.endswith((".bak", ".min.js", ".min.css", ".js.map", ".css.map", ".lockb"))
+
 def _walk(root: Path, excluded_dirs: frozenset[str], follow_symlinks: bool) -> Iterator[Path]:
     for dirpath, dirnames, filenames in os.walk(root, followlinks=follow_symlinks):
-        dirnames[:] = sorted(d for d in dirnames if d not in excluded_dirs)
+        dirnames[:] = sorted(
+            d
+            for d in dirnames
+            if d not in excluded_dirs
+            and (follow_symlinks or not (Path(dirpath) / d).is_symlink())
+        )
         base = Path(dirpath)
         for filename in sorted(filenames):
             yield base / filename
@@ -92,16 +118,48 @@ def _walk(root: Path, excluded_dirs: frozenset[str], follow_symlinks: bool) -> I
 def guard_binary(path: Path, tool: Tool) -> bool:
     """آیا این فایل مجاز به پردازش است؟
 
-    ۱) فایل‌های متنی شناخته‌شده: بله.
-    ۲) فرمت‌های دودویی شناخته‌شده (تصویر، آرشیو، PDF، فونت…): هرگز.
-    ۳) پسوند ناشناخته: با کاوش بایت صفر تصمیم می‌گیریم.
+    فرمت دودویی شناخته‌شده هرگز پردازش نمی‌شود. بقیه — حتی پسوند
+    متنی شناخته‌شده — با کاوش محتوایی بررسی می‌شوند تا فایل دودویی
+    با پسوند متنی (مثلاً تصویر با نام .txt) خراب نشود. UTF-16/32
+    الگوی بایت صفر منظم دارد و متنی حساب می‌شود.
     """
-    if is_known_text(path) or tool.name in ALWAYS_TEXT_KINDS:
-        return True
-    kind = classify(path).kind
-    if kind == "binary":
+    if classify(path).kind == "binary":
         return False
     return not is_binary(path)
+
+class ChainTool(Tool):
+    """اجرای زنجیره‌ای چند ابزار در یک پاس خواندن/نوشتن.
+
+    برخلاف اجرای جداگانهٔ هر ابزار روی دیسک، اینجا تبدیل‌ها پشت سر هم
+    روی متن در حافظه اعمال و فقط یک بار نوشته می‌شوند؛ پس dry-run
+    دقیقاً همان نتیجهٔ اجرای واقعی را نشان می‌دهد و نسخهٔ پشتیبان
+    (.bak) همیشه نسخهٔ اصلی است، نه حالت میانی.
+    """
+
+    name = "all"
+    title = "همه ابزارها"
+    description = "اجرای زنجیره‌ای: نیم‌فاصله ← ایموجی ← خط خالی ← کامنت"
+
+    def __init__(self, tools: list[Tool], config: Config | None = None) -> None:
+        super().__init__(config or (tools[0].config if tools else Config()))
+        self.tools = tools
+
+    def accepts(self, path: Path) -> bool:
+        return any(tool.accepts(path) for tool in self.tools)
+
+    def transform(self, text: str, path: Path | None = None) -> TransformResult:
+        total = 0
+        notes: list[str] = []
+        current = text
+        for tool in self.tools:
+            if path is not None and not tool.accepts(path):
+                continue
+            result = tool.transform(current, path)
+            current = result.text
+            total += result.changes
+            if result.note:
+                notes.append(result.note)
+        return TransformResult(current, total, " · ".join(notes))
 
 def process_file(path: Path, tool: Tool) -> FileResult:
     """یک فایل را می‌خواند، تبدیل می‌کند و در صورت نیاز می‌نویسد."""
@@ -189,6 +247,7 @@ def _ms(started: float) -> float:
     return (time.perf_counter() - started) * 1000
 
 __all__ = [
+    "ChainTool",
     "ProgressCallback",
     "Tool",
     "TransformResult",

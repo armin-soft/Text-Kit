@@ -28,7 +28,9 @@ BOM = "\ufeff"
 NARROW_SPACE = "\u202f"
 
 _ZWNJ_PATTERN = re.compile(rf"([ \t]?){ZWNJ}+([ \t]?)")
-_PURE_INVISIBLE = re.compile(f"[{ZWSP}{WORD_JOINER}{LRM}{RLM}{BOM}]")
+_PURE_INVISIBLE = re.compile(
+    f"[{ZWSP}{WORD_JOINER}{LRM}{RLM}{BOM}\u2061-\u2064\u202a-\u202e\u2066-\u2069]"
+)
 
 class ZwnjMode(StrEnum):
     PRESERVE = "preserve"

@@ -34,7 +34,7 @@ def test_windows_mapping() -> None:
     assert spec_for(P("mod.psd1")) is POWERSHELL
     assert spec_for(P("prog.vb")).name == "Visual Basic"
     assert spec_for(P("macro.ahk")) is AHK
-    assert spec_for(P("setup.nsi")).name == "Hash(#)"
+    assert spec_for(P("setup.nsi")).name == "NSIS"
     assert spec_for(P("backup.reg")).name == "Semicolon(;)"
     assert spec_for(P("install.inf")).name == "Semicolon(;)"
 
@@ -77,9 +77,9 @@ def test_windows_inf_reg_iss() -> None:
     assert "; inno note" not in result.text and "AppName=kept" in result.text
 
 def test_android_mapping_and_files() -> None:
-    assert spec_for(P("Main.java")).name == "C/C++/JS"
-    assert spec_for(P("App.kt")).name == "C/C++/JS"
-    assert spec_for(P("build.gradle.kts")).name == "C/C++/JS"
+    assert spec_for(P("Main.java")).name == "Java"
+    assert spec_for(P("App.kt")).name == "Rust/Swift/Kotlin"
+    assert spec_for(P("build.gradle.kts")).name == "Rust/Swift/Kotlin"
     assert spec_for(P("AndroidManifest.xml")).name == "HTML"
     assert spec_for(P("Main.smali")).name == "Hash(#)"
     assert spec_for(P("IFoo.aidl")).name == "C/C++/JS"
@@ -98,7 +98,7 @@ def test_kotlin_and_gradle() -> None:
     assert "fun x() = 1" in result.text and "kt note" not in result.text
 
 def test_ios_files() -> None:
-    assert spec_for(P("App.swift")).name == "C/C++/JS"
+    assert spec_for(P("App.swift")).name == "Rust/Swift/Kotlin"
     assert spec_for(P("View.m")).name == "C/C++/JS"
     result = _run("// swift note\nlet x = 1\n", "App.swift")
     assert "let x = 1" in result.text and "swift note" not in result.text

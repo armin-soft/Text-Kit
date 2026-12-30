@@ -1,4 +1,4 @@
-"""رابط تمام‌صفحه TextKit (Textual) — نسل ۲۰۲۶.
+"""رابط تمام‌صفحه TextKit (Textual) — نسل ۲۰۲۷.
 
 ویژگی‌ها:
 * مرور فایل‌ها + پیش‌نمایش diff قبل/بعد
@@ -33,7 +33,16 @@ from textual.widgets import (
 )
 
 from .. import __version__
-from ..Core import Config, create, discover_files, process_file, tool_names
+from ..Core import (
+    Config,
+    Tool,
+    create,
+    create_chain,
+    discover_files,
+    load_config,
+    process_file,
+    tool_names,
+)
 from ..Core.Result import FileResult, Outcome, Stats
 from ..Tools.Comments import spec_for
 
@@ -90,7 +99,7 @@ class TextKitApp(App[None]):
             with Vertical(id="sidebar"):
                 yield Label("ابزار", classes="title")
                 yield Select(
-                    [(name, name) for name in tool_names()],
+                    [(name, name) for name in [*tool_names(), "all"]],
                     value=tool_names()[0],
                     allow_blank=False,
                     id="tool-select",
@@ -115,21 +124,24 @@ class TextKitApp(App[None]):
 
     def on_mount(self) -> None:
         table = self.query_one("#files", DataTable)
-        table.add_columns("وضعیت", "فایل", "نوع", "تغییرات", "زمان")
+        self._columns = table.add_columns("وضعیت", "فایل", "نوع", "تغییرات", "زمان")
         self._set_status("آماده · برای اسکن کلید r را بزنید")
         self.action_scan()
+
+    def _selected_tool(self) -> Tool:
+        config = self._config()
+        name = str(self.query_one("#tool-select", Select).value)
+        return create_chain(config) if name == "all" else create(name, config)
 
     def action_scan(self) -> None:
         if self.busy:
             return
-        self._scan_worker()
+        self._scan_worker(self._selected_tool())
 
     @work(exclusive=True, thread=True)
-    def _scan_worker(self) -> None:
+    def _scan_worker(self, tool: Tool) -> None:
         self.call_from_thread(self._set_busy, True)
-        config = self._config()
-        tool = create(str(self.query_one("#tool-select", Select).value), config)
-        files = discover_files([self.root], config, tool)
+        files = discover_files([self.root], tool.config, tool)
         self.call_from_thread(self._fill_table, files)
         self.call_from_thread(self._set_busy, False)
         self.call_from_thread(self._set_status, f"{len(files)} فایل یافت شد · {tool.title}")
@@ -137,14 +149,15 @@ class TextKitApp(App[None]):
     def action_run(self) -> None:
         if self.busy:
             return
-        self._run_worker()
+        self._run_worker(self._selected_tool())
 
     @work(exclusive=True, thread=True)
-    def _run_worker(self) -> None:
+    def _run_worker(self, tool: Tool) -> None:
+        import time
+
+        started = time.perf_counter()
         self.call_from_thread(self._set_busy, True)
-        config = self._config()
-        tool = create(str(self.query_one("#tool-select", Select).value), config)
-        files = discover_files([self.root], config, tool)
+        files = discover_files([self.root], tool.config, tool)
         self.call_from_thread(self._set_status, f"در حال اجرای {tool.title} روی {len(files)} فایل…")
 
         stats = Stats()
@@ -152,6 +165,7 @@ class TextKitApp(App[None]):
             result = process_file(path, tool)
             stats.add(result)
             self.call_from_thread(self._update_row, path, result, index, len(files))
+        stats.duration_ms = (time.perf_counter() - started) * 1000
         self.call_from_thread(self._finish, stats)
 
     def action_toggle_dry(self) -> None:
@@ -159,7 +173,11 @@ class TextKitApp(App[None]):
         checkbox.value = not checkbox.value
 
     def _config(self) -> Config:
-        return Config(
+        try:
+            base = load_config(search_from=self.root)
+        except Exception:
+            base = Config()
+        return base.merged(
             dry_run=self.query_one("#dry", Checkbox).value,
             backup=self.query_one("#backup", Checkbox).value,
         )
@@ -199,18 +217,19 @@ class TextKitApp(App[None]):
             Outcome.FAILED: "[red]✗[/]",
         }[result.outcome]
         key = str(path)
-        try:
-            table.update_cell(key, "وضعیت", icon)
-            table.update_cell(key, "تغییرات", str(result.changes) if result.changes else "-")
-            table.update_cell(key, "زمان", f"{result.duration_ms:.0f}ms")
-        except Exception:
-            pass
+        columns = getattr(self, "_columns", [])
+        if len(columns) >= 5:
+            table.update_cell(key, columns[0], icon)
+            table.update_cell(
+                key, columns[3], str(result.changes) if result.changes else "-"
+            )
+            table.update_cell(key, columns[4], f"{result.duration_ms:.0f}ms")
         self._set_status(f"پردازش {index}/{total} · {path.name}")
 
     def _finish(self, stats: Stats) -> None:
         self.stats = stats
         self._set_busy(False)
-        mode = "آزمایشی" if self.dry_run else "نوشتن"
+        mode = "آزمایشی" if self.query_one("#dry", Checkbox).value else "نوشتن"
         self._set_status(
             f"پایان ({mode}) · {stats.changed} تغییر · {stats.unchanged} بدون تغییر · {stats.failed} خطا"
             f" · {stats.duration_ms / 1000:.2f}s"

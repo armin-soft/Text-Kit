@@ -79,11 +79,40 @@ class TextFile:
             newline=self.newline,
         )
 
-def is_binary(path: Path, *, probe: int = 8192) -> bool:
-    """تشخیص دودویی بودن با بررسی بایت صفر در ابتدای فایل."""
+def looks_binary(data: bytes) -> bool:
+    """کاوش محتوایی: بایت صفر یا سهم بالای نویسه‌های کنترلی = دودویی.
+
+    UTF-16/32 بدون BOM الگوی بایت صفر منظم دارد و متنی حساب می‌شود؛
+    تشخیص دقیق آن در ``detect_encoding`` انجام می‌شود.
+    """
+    if not data:
+        return False
+    if BINARY_PROBE in data:
+        return not _utf16_or_32_pattern(data)
+    sample = data[:8192]
+    controls = sum(1 for b in sample if b < 0x09 or 0x0E <= b < 0x20 or b == 0x7F)
+    return controls / len(sample) > 0.30
+
+def _utf16_or_32_pattern(data: bytes) -> bool:
+    sample = data[:4096]
+    if len(sample) < 4:
+        return False
+    pairs = len(sample) // 2
+    for zero_side in (1, 0):
+        hits = [
+            sample[2 * i + (1 - zero_side)]
+            for i in range(pairs)
+            if sample[2 * i + zero_side] == 0 and sample[2 * i + (1 - zero_side)] != 0
+        ]
+        if len(hits) / pairs > 0.60 and sum(1 for b in hits if 0x09 <= b < 0x7F) / len(hits) > 0.80:
+            return True
+    return False
+
+def is_binary(path: Path, *, probe: int = 65_536) -> bool:
+    """تشخیص دودویی بودن با کاوش ابتدای فایل."""
     try:
         with path.open("rb") as handle:
-            return BINARY_PROBE in handle.read(probe)
+            return looks_binary(handle.read(probe))
     except OSError:
         return True
 
@@ -97,7 +126,7 @@ def detect_newline(text: str) -> str:
 def detect_encoding(path: Path, config: Config) -> tuple[str, bytes]:
     """کدگذاری و BOM فایل را تشخیص می‌دهد."""
     with path.open("rb") as handle:
-        head = handle.read(SNIFF_BYTES)
+        head = handle.read(max(1024, config.chunk_size))
 
     for bom, encoding in (
         (codecs.BOM_UTF32_LE, "utf-32-le"),
@@ -109,12 +138,19 @@ def detect_encoding(path: Path, config: Config) -> tuple[str, bytes]:
         if head.startswith(bom):
             return encoding, bom
 
+    if len(config.encodings) == 1:
+        return config.encodings[0], b""
+    if BINARY_PROBE in head and _utf16_or_32_pattern(head):
+        pairs = len(head) // 2
+        le = sum(1 for i in range(pairs) if head[2 * i + 1] == 0)
+        return ("utf-16-le" if le / max(pairs, 1) > 0.30 else "utf-16-be"), b""
+
     universal = [e for e in config.encodings if e.startswith("utf-")]
     legacy = [e for e in config.encodings if not e.startswith("utf-")]
 
     for encoding in universal:
         try:
-            head.decode(encoding, errors="strict")
+            codecs.getincrementaldecoder(encoding)(errors="strict").decode(head, final=False)
         except (UnicodeDecodeError, LookupError):
             continue
         return encoding, b""
@@ -142,26 +178,47 @@ def detect_encoding(path: Path, config: Config) -> tuple[str, bytes]:
 
     raise DecodingError(
         f"کدگذاری فایل قابل تشخیص نیست: {path}",
-        hint="فایل را با --encoding مشخص کنید",
+        hint="کدگذاری را با --encoding یا پیکربندی encodings مشخص کنید",
     )
 
 def read_text_file(path: Path, config: Config) -> TextFile:
-    """فایل را می‌خواند و خودکار کدگذاری/پایان‌خط/BOM را نگه می‌دارد."""
+    """فایل را می‌خواند و خودکار کدگذاری/پایان‌خط/BOM را نگه می‌دارد.
+
+    رمزگشایی سخت‌گیرانه است: بایت نامعتبر هرگز با نویسهٔ جایگزین
+    بازنویسی نمی‌شود؛ یا کدگذاری دیگری از پیکربندی جواب می‌دهد یا
+    خطای صادقانه (DecodingError) گزارش می‌شود و فایل دست‌نخورده می‌ماند.
+    """
     encoding, bom = detect_encoding(path, config)
     try:
         raw = path.read_bytes()
     except OSError as exc:
         raise DecodingError(f"خواندن فایل ناموفق بود: {path}", hint=str(exc)) from exc
 
-    try:
-        text = raw.decode(encoding)
-    except UnicodeDecodeError:
-        text = raw.decode(encoding, errors="replace")
+    if encoding.startswith("utf-") or bom:
+        candidates = [encoding]
+    else:
+        candidates = [encoding, *(e for e in config.encodings if e != encoding)]
+    text: str | None = None
+    used = encoding
+    for candidate in candidates:
+        try:
+            text = raw.decode(candidate)
+            used = candidate
+            break
+        except (UnicodeDecodeError, LookupError):
+            continue
+    if text is None:
+        raise DecodingError(
+            f"رمزگشایی فایل با هیچ کدگذاری پیکربندی‌شده‌ای ممکن نیست: {path}",
+            hint="کدگذاری درست را با --encoding مشخص کنید؛ فایل دست‌نخورده ماند",
+        )
+    if bom and text.startswith("\ufeff"):
+        text = text[1:]
 
     return TextFile(
         path=path,
         text=text,
-        encoding=encoding,
+        encoding=used,
         bom=bom,
         newline=detect_newline(text),
     )
@@ -169,9 +226,15 @@ def read_text_file(path: Path, config: Config) -> TextFile:
 def write_text_file(file: TextFile, *, backup: bool = False) -> None:
     """نوشتن اتمیک با حفظ کدگذاری، BOM و سبک پایان‌خط."""
     if backup:
-        shutil.copy2(file.path, file.path.with_suffix(file.path.suffix + ".bak"))
+        shutil.copy2(file.path, file.path.with_name(file.path.name + ".bak"))
 
-    data = file.text.encode(file.encoding, errors="surrogateescape")
+    try:
+        data = file.text.encode(file.encoding)
+    except (UnicodeEncodeError, LookupError) as exc:
+        raise DecodingError(
+            f"نوشتن با کدگذاری اصلی ({file.encoding}) ممکن نیست: {file.path}",
+            hint=f"{exc}؛ فایل دست‌نخورده ماند",
+        ) from exc
     if file.bom and not data.startswith(file.bom):
         data = file.bom + data
 
@@ -195,6 +258,7 @@ __all__ = [
     "detect_encoding",
     "detect_newline",
     "is_binary",
+    "looks_binary",
     "read_text_file",
     "write_text_file",
 ]

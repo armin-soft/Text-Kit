@@ -62,12 +62,12 @@ def banner() -> None:
     print(_color("╭" + "─" * 64 + "╮", CYAN))
     print(
         _color("│", CYAN)
-        + _color("       T E X T K I T   1 3 . 1".center(64), BOLD)
+        + _color("       T E X T K I T   1 4 . 0".center(64), BOLD)
         + _color("│", CYAN)
     )
     print(
         _color("│", CYAN)
-        + "  text & code cleanup suite · 2026 edition".center(64)
+        + "  text & code cleanup suite · 2027 edition".center(64)
         + _color("│", CYAN)
     )
     print(_color("├" + "─" * 64 + "┤", CYAN))
@@ -89,7 +89,7 @@ def menu_text() -> str:
   {_color("[5]", CYAN)} Invisible chars (keeps ZWNJ)    invisible junk cleanup
   {_color("[6]", CYAN)} Emoji spacing                   remove stray spaces
   {_color("[7]", CYAN)} Extra blank lines               keeps code fences
-  {_color("[8]", CYAN)} Source comments                 22 language families
+  {_color("[8]", CYAN)} Source comments                 all known formats
   {_color("── Workspace " + "─" * 53, DIM)}
   {_color("[9]", CYAN)} Full-screen interface (TUI)     browse, preview, run
   {_color("[t]", CYAN)} Test suite                      pytest
@@ -109,7 +109,8 @@ def setup() -> int:
             return 1
     print("• Installing dependencies (Requirements.txt: typer · rich · textual · regex · charset-normalizer)…")
     pip = str(_bin("pip"))
-    subprocess.call([pip, "install", "-q", "--upgrade", "pip"])
+    if run([pip, "install", "-q", "--upgrade", "pip"]) != 0:
+        warn("pip upgrade failed — continuing with the existing pip")
     if run([pip, "install", "-q", "-r", str(REQ), "-e", str(HERE)]) != 0:
         err("Dependency installation failed")
         return 1
@@ -188,11 +189,19 @@ def run_tests() -> int:
     if not ensure():
         return 1
     pip = str(_bin("pip"))
-    subprocess.call([pip, "install", "-q", "pytest", "pytest-asyncio"])
+    if run([pip, "install", "-q", "pytest>=9.2", "ruff>=0.17.8", "mypy>=2.5"]) != 0:
+        err("Could not install test tools")
+        return 1
     return run([str(_bin("python")), "-m", "pytest", "-q"])
 
 def clean() -> int:
+    if not VENV.exists():
+        warn("No virtual environment to remove")
+        return 0
     shutil.rmtree(VENV, ignore_errors=True)
+    if VENV.exists():
+        err("Could not remove the virtual environment completely")
+        return 1
     ok("Virtual environment removed")
     return 0
 
@@ -238,8 +247,14 @@ def main() -> int:
     if head in {"setup", "install"}:
         return setup()
     if head in {"auto", "nobackup"}:
+        if len(rest) > 1:
+            err("auto takes at most one path")
+            return 2
         return run_auto(rest[0] if rest else ".")
     if head == "all":
+        if len(rest) > 1:
+            err("all takes at most one path")
+            return 2
         return run_all(rest[0] if rest else ".")
     if head in {"test", "tests"}:
         return run_tests()
@@ -253,4 +268,8 @@ def main() -> int:
     return textkit(*args)
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except (KeyboardInterrupt, EOFError):
+        print()
+        raise SystemExit(130) from None

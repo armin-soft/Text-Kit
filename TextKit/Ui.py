@@ -31,7 +31,7 @@ def banner(console: Console, version: str) -> None:
     text = Text()
     text.append("  TextKit ", style="bold white on #6d28d9")
     text.append(f" v{version}  ", style="dim")
-    text.append("پاک‌سازی متن و کد — نسل ۲۰۲۶", style="italic #a78bfa")
+    text.append("پاک‌سازی متن و کد — نسل ۲۰۲۷", style="italic #a78bfa")
     console.print(Panel(text, border_style="#6d28d9", padding=(0, 1)))
 
 def progress_bar(console: Console, total: int) -> Progress:
@@ -48,8 +48,13 @@ def progress_bar(console: Console, total: int) -> Progress:
 def result_line(result: FileResult, *, root: str = "") -> Text:
     icon, style = OUTCOME_STYLE[result.outcome]
     path = str(result.path)
-    if root and path.startswith(root):
-        path = path[len(root) :].lstrip("\\/")
+    if root:
+        try:
+            from pathlib import Path
+
+            path = str(result.path.relative_to(Path(root).resolve()))
+        except ValueError:
+            pass
     line = Text()
     line.append(f"{icon} ", style=style)
     line.append(path, style="white" if result.outcome is Outcome.CHANGED else "dim")

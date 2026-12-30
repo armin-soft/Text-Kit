@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from .Core import Config, Outcome, Stats, Tool, load_config, run_tool, tool_names
 
-__version__ = "13.2.0"
+__version__ = "14.0.0"
 __all__ = [
     "Config",
     "Outcome",

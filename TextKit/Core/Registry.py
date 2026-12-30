@@ -9,7 +9,7 @@ from ..Tools.Comments import CommentTool
 from ..Tools.Emoji import EmojiSpacingTool
 from ..Tools.Zwnj import ZwnjTool
 from .Config import Config
-from .Tool import Tool
+from .Tool import ChainTool, Tool
 
 ToolFactory = Callable[[Config], Tool]
 
@@ -49,4 +49,8 @@ def create(name: str, config: Config) -> Tool:
 def create_all(config: Config) -> list[Tool]:
     return [factory(config) for factory in _FACTORIES.values()]
 
-__all__ = ["ALIASES", "create", "create_all", "resolve", "tool_names"]
+def create_chain(config: Config) -> ChainTool:
+    """همه ابزارها در یک پاس: zwnj ← emoji ← blank-lines ← comments."""
+    return ChainTool(create_all(config), config)
+
+__all__ = ["ALIASES", "create", "create_all", "create_chain", "resolve", "tool_names"]

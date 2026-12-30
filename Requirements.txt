@@ -1,10 +1,10 @@
-# TextKit 13.1 — وابستگی‌های اجرایی (Runtime)
+# TextKit 14.0 — وابستگی‌های اجرایی (Runtime)، آخرین نسخه‌های پایدار
 # نصب:  pip install -r Requirements.txt
 # یا همه‌باهم:  pip install -r Requirements.txt -e .
 # (اجرای Run.py همین کار را خودکار انجام می‌دهد)
 
-typer>=0.16
-rich>=13.9
-textual>=1.0
-charset-normalizer>=3.4
-regex>=2024.11
+typer>=0.31.1
+rich>=15.0.0
+textual>=8.2.8
+charset-normalizer>=3.5.3
+regex>=2026.12.32
