@@ -13,13 +13,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 try:
-    from TextKit.Cli import app  # noqa: E402
+    from Text_Kit.Cli import app  # noqa: E402
 except ImportError as exc:
     print(f"TextKit dependencies are not installed ({exc}). Run: python Run.py setup")
     raise SystemExit(4) from exc
 
 if any(arg in ("--version", "-V") for arg in sys.argv[1:]):
-    from TextKit import __version__
+    from Text_Kit import __version__
 
     print(f"textkit {__version__}")
     raise SystemExit(0)

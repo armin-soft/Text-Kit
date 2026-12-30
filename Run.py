@@ -139,7 +139,7 @@ def textkit(*args: str) -> int:
     env["PYTHONPATH"] = str(HERE) + os.pathsep + env.get("PYTHONPATH", "")
     try:
         return subprocess.call(
-            [str(_bin("python")), "-m", "TextKit.Cli", *args], cwd=HERE, env=env
+            [str(_bin("python")), "-m", "Text_Kit.Cli", *args], cwd=HERE, env=env
         )
     except OSError:
         return 1
