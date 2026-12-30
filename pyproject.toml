@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 name = "textkit"
 version = "14.0.0"
 description = "TextKit — ابزارهای مدرن پاک‌سازی متن و کد (ZWNJ، ایموجی، خط خالی، کامنت) برای همه فرمت‌های شناخته‌شده"
-readme = "README.md"
+readme = { text = "TextKit — text and code cleanup tools (ZWNJ, emoji, blank lines, comments) for all known file formats.", content-type = "text/plain" }
 requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -37,7 +37,6 @@ textkit = "TextKit.Cli:app"
 
 [dependency-groups]
 dev = [
-  "pytest>=9.2",
   "ruff>=0.17.8",
   "mypy>=2.5",
 ]
@@ -48,9 +47,7 @@ packages = ["TextKit"]
 [tool.hatch.build.targets.sdist]
 include = [
   "TextKit",
-  "Tests",
   "Compat",
-  "README.md",
   "LICENSE",
   "pyproject.toml",
   "Requirements.txt",
@@ -68,19 +65,12 @@ ignore = ["E501", "RUF001", "RUF002", "RUF003"]
 
 [tool.ruff.lint.per-file-ignores]
 "Compat/*.py" = ["E402", "RUF100"]
-"Tests/*.py" = ["PTH"]
 
 [tool.mypy]
 python_version = "3.11"
 strict = true
 warn_unused_ignores = true
 files = ["TextKit"]
-
-[tool.pytest.ini_options]
-python_files = ["Test_*.py", "test_*.py"]
-testpaths = ["Tests"]
-pythonpath = ["."]
-addopts = "-q"
 
 [tool.ruff.lint.isort]
 lines-after-imports = 1

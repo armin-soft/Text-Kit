@@ -8,7 +8,6 @@ Usage:
     python Run.py all  [path]  run ALL tools (asks dry-run / backup)
     python Run.py info         capabilities and coverage
     python Run.py tui  [path]  full-screen interface (Textual)
-    python Run.py test         run the test suite
     python Run.py clean        remove the virtual environment
 """
 
@@ -22,8 +21,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 VENV = HERE / ".venv"
-REQ = HERE / "Requirements.txt"
-STAMP = VENV / ".requirements.stamp"
+PYPROJECT = HERE / "pyproject.toml"
+STAMP = VENV / ".pyproject.stamp"
 MIN = (3, 11)
 
 RULE = "─" * 66
@@ -92,7 +91,6 @@ def menu_text() -> str:
   {_color("[8]", CYAN)} Source comments                 all known formats
   {_color("── Workspace " + "─" * 53, DIM)}
   {_color("[9]", CYAN)} Full-screen interface (TUI)     browse, preview, run
-  {_color("[t]", CYAN)} Test suite                      pytest
   {_color("[c]", CYAN)} Clean / uninstall               remove .venv
   {_color("[0]", CYAN)} Exit
 """
@@ -107,25 +105,25 @@ def setup() -> int:
         if run([sys.executable, "-m", "venv", str(VENV)]) != 0:
             err("Could not create the virtual environment")
             return 1
-    print("• Installing dependencies (Requirements.txt: typer · rich · textual · regex · charset-normalizer)…")
+    print("• Installing dependencies (pyproject.toml: typer · rich · textual · regex · charset-normalizer)…")
     pip = str(_bin("pip"))
     if run([pip, "install", "-q", "--upgrade", "pip"]) != 0:
         warn("pip upgrade failed — continuing with the existing pip")
-    if run([pip, "install", "-q", "-r", str(REQ), "-e", str(HERE)]) != 0:
+    if run([pip, "install", "-q", "-e", str(HERE)]) != 0:
         err("Dependency installation failed")
         return 1
-    shutil.copyfile(REQ, STAMP)
+    shutil.copyfile(PYPROJECT, STAMP)
     ok("Ready — launch with: python Run.py")
     return 0
 
 def ensure() -> bool:
     if _bin("textkit").exists():
         try:
-            stale = not STAMP.exists() or STAMP.read_bytes() != REQ.read_bytes()
+            stale = not STAMP.exists() or STAMP.read_bytes() != PYPROJECT.read_bytes()
         except OSError:
             stale = False
         if stale:
-            print("• Requirements.txt changed — updating dependencies…")
+            print("• pyproject.toml changed — updating dependencies…")
             if setup() != 0:
                 warn("Auto-update failed — continuing with the existing environment")
         return True
@@ -185,15 +183,6 @@ def run_all(path: str) -> int:
     extra = ask_mode()
     return textkit("all", path, *([extra] if extra else []))
 
-def run_tests() -> int:
-    if not ensure():
-        return 1
-    pip = str(_bin("pip"))
-    if run([pip, "install", "-q", "pytest>=9.2", "ruff>=0.17.8", "mypy>=2.5"]) != 0:
-        err("Could not install test tools")
-        return 1
-    return run([str(_bin("python")), "-m", "pytest", "-q"])
-
 def clean() -> int:
     if not VENV.exists():
         warn("No virtual environment to remove")
@@ -232,8 +221,6 @@ def menu() -> int:
             textkit(TOOLS[key], path, *([extra] if extra else []))
         elif choice in {"9", "tui"}:
             textkit("tui", ask_path())
-        elif choice in {"t", "test", "tests"}:
-            run_tests()
         elif choice in {"c", "clean", "uninstall"}:
             clean()
         else:
@@ -256,8 +243,6 @@ def main() -> int:
             err("all takes at most one path")
             return 2
         return run_all(rest[0] if rest else ".")
-    if head in {"test", "tests"}:
-        return run_tests()
     if head in {"clean", "uninstall"}:
         return clean()
     if head in {"-h", "--help", "help"}:
