@@ -19,7 +19,6 @@ from ..Core.Config import Config
 from ..Core.Tool import Tool, TransformResult
 
 ZWNJ = "\u200c"
-ZWJ = "\u200d"
 ZWSP = "\u200b"
 LRM = "\u200e"
 RLM = "\u200f"
@@ -45,11 +44,11 @@ class ZwnjTool(Tool):
 
     def __init__(self, config: Config | None = None, *, mode: ZwnjMode = ZwnjMode.PRESERVE) -> None:
         super().__init__(config)
-        self.mode = mode
+        self.mode = ZwnjMode(mode)
 
     def _replacement(self, match: re.Match[str]) -> str:
         if self.mode is ZwnjMode.REMOVE:
-            return ""
+            return " " if match.group(1) and match.group(2) else ""
         text = match.string
         previous = text[match.start() - 1] if match.start() > 0 else "\n"
         following = text[match.end()] if match.end() < len(text) else "\n"

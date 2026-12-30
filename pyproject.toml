@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "textkit"
-version = "14.0.1"
+version = "1.0.0"
 description = "TextKit — ابزارهای مدرن پاک‌سازی متن و کد (ZWNJ، ایموجی، خط خالی، کامنت) برای همه فرمت‌های شناخته‌شده"
 readme = { text = "TextKit — text and code cleanup tools (ZWNJ, emoji, blank lines, comments) for all known file formats.", content-type = "text/plain" }
 requires-python = ">=3.11"
@@ -22,7 +22,7 @@ classifiers = [
   "Typing :: Typed",
 ]
 dependencies = [
-  "typer>=0.31.1",
+  "typer>=0.34.0",
   "rich>=15.0.0",
   "textual>=8.2.8",
   "charset-normalizer>=3.5.3",

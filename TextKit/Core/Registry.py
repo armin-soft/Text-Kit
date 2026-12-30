@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from ..Tools.Blank_Lines import BlankLineTool
+from ..Tools.BlankLines import BlankLineTool
 from ..Tools.Comments import CommentTool
 from ..Tools.Emoji import EmojiSpacingTool
 from ..Tools.Zwnj import ZwnjTool
@@ -40,7 +40,7 @@ def resolve(name: str) -> str:
     key = name.strip().lower()
     key = ALIASES.get(key, key)
     if key not in _FACTORIES:
-        raise KeyError(name)
+        raise ValueError(f"ابزار ناشناخته: {name}")
     return key
 
 def create(name: str, config: Config) -> Tool:

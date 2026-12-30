@@ -16,23 +16,21 @@ from pathlib import Path
 
 import regex  # type: ignore[import-untyped]
 
-from ..Core.Config import Config
 from ..Core.Tool import Tool, TransformResult
+from .BlankLines import iter_lines as _iter_lines
+from .BlankLines import split_ending as _split_ending
 
 EMOJI_CLUSTER = regex.compile(
     r"^(?:\p{Regional_Indicator}{2}|[0-9#*]\uFE0F?\u20E3"
     r"|[\p{Emoji_Presentation}\p{Extended_Pictographic}])",
 )
 GRAPHEMES = regex.compile(r"\X")
-WHITESPACE_RUN = regex.compile(r"[ \t]+")
+WHITESPACE_RUN = regex.compile(r"[ \t\u00a0\u202f]+")
 
 class EmojiSpacingTool(Tool):
     name = "emoji"
     title = "اصلاح فاصله ایموجی"
     description = "فاصله‌های اضافی (۲+) اطراف ایموجی را به یک فاصله تبدیل می‌کند"
-
-    def __init__(self, config: Config | None = None) -> None:
-        super().__init__(config)
 
     @staticmethod
     def is_emoji(cluster: str) -> bool:
@@ -60,16 +58,9 @@ class EmojiSpacingTool(Tool):
             while j < count and WHITESPACE_RUN.fullmatch(graphemes[j]):
                 j += 1
 
-            left = graphemes[i - 1] if i > 0 else ""
-            right = graphemes[j] if j < count else ""
-            touches_emoji = (i > 0 and flags[i - 1] and bool(left.strip())) or (
-                j < count and flags[j] and bool(right.strip())
-            )
-            has_content_both_sides = (
-                i > 0 and bool(left.strip()) and j < count and bool(right.strip())
-            )
+            touches_emoji = (i > 0 and flags[i - 1]) or (j < count and flags[j])
 
-            if touches_emoji and has_content_both_sides:
+            if touches_emoji:
                 if j - i > 1:
                     keep.append(" ")
                     changes += 1
@@ -84,7 +75,7 @@ class EmojiSpacingTool(Tool):
     def transform(self, text: str, path: Path | None = None) -> TransformResult:
         pieces: list[str] = []
         total = 0
-        for raw in text.splitlines(keepends=True):
+        for raw in _iter_lines(text):
             body, ending = _split_ending(raw)
             if body:
                 cleaned, changes = self._clean_line(body)
@@ -95,12 +86,5 @@ class EmojiSpacingTool(Tool):
         if total == 0:
             return TransformResult(text, 0)
         return TransformResult("".join(pieces), total, f"{total} فاصله اضافی کنار ایموجی اصلاح شد")
-
-def _split_ending(line: str) -> tuple[str, str]:
-    if line.endswith("\r\n"):
-        return line[:-2], "\r\n"
-    if line.endswith(("\n", "\r")):
-        return line[:-1], line[-1]
-    return line, ""
 
 __all__ = ["EMOJI_CLUSTER", "EmojiSpacingTool"]

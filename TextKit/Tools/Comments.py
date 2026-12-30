@@ -56,6 +56,7 @@ class LangSpec:
     comment_needs_boundary: bool = False
     boundary_chars: str = " \t"
     char_literals: bool = False
+    single_quote_strings: bool = False
     features: frozenset[str] = field(default_factory=frozenset)
 
 def _spec(name: str, **kwargs: object) -> LangSpec:
@@ -64,7 +65,7 @@ def _spec(name: str, **kwargs: object) -> LangSpec:
 PYTHON = _spec("Python", hash_is_comment=True, triple_strings=True, keep_shebang=True)
 C_STYLE = _spec(
     "C/C++/JS", line_tokens=("//",), block_tokens=(("/*", "*/"),),
-    strings=('"',), char_literals=True,
+    strings=('"', "'"), char_literals=True, single_quote_strings=True,
 )
 JS = _spec(
     "JavaScript/TypeScript", line_tokens=("//",), block_tokens=(("/*", "*/"),),
@@ -74,6 +75,40 @@ NESTED_C = _spec(
     "Rust/Swift/Kotlin", line_tokens=("//",), block_tokens=(("/*", "*/"),),
     strings=('"',), char_literals=True, nested_blocks=True, triple_strings=True,
     features=frozenset({"rust_raw", "swift_raw"}),
+)
+RUST = _spec(
+    "Rust", line_tokens=("//",), block_tokens=(("/*", "*/"),),
+    strings=('"',), char_literals=True, nested_blocks=True,
+    features=frozenset({"rust_raw"}),
+)
+SWIFT = _spec(
+    "Swift", line_tokens=("//",), block_tokens=(("/*", "*/"),),
+    strings=('"',), nested_blocks=True, triple_strings=True,
+    features=frozenset({"swift_raw", "swift_interp"}),
+)
+KOTLIN = _spec(
+    "Kotlin/Scala", line_tokens=("//",), block_tokens=(("/*", "*/"),),
+    strings=('"',), char_literals=True, nested_blocks=True, triple_strings=True,
+    features=frozenset({"dollar_interp"}),
+)
+DART = _spec(
+    "Dart", line_tokens=("//",), block_tokens=(("/*", "*/"),),
+    strings=('"', "'"), nested_blocks=True, triple_strings=True,
+    single_quote_strings=True, features=frozenset({"dart_raw", "dollar_interp", "dollar_interp_single"}),
+)
+V_LANG = _spec(
+    "V", line_tokens=("//",), block_tokens=(("/*", "*/"),),
+    strings=('"', "'"), nested_blocks=True, single_quote_strings=True,
+    features=frozenset({"dart_raw", "dollar_interp", "dollar_interp_single"}),
+)
+ZIG = _spec(
+    "Zig", line_tokens=("//",), strings=('"',), char_literals=True,
+    features=frozenset({"zig_multiline"}),
+)
+GROOVY = _spec(
+    "Groovy", line_tokens=("//",), block_tokens=(("/*", "*/"),),
+    strings=('"', "'"), triple_strings=True, single_quote_strings=True,
+    features=frozenset({"dollar_interp"}),
 )
 GO = _spec(
     "Go", line_tokens=("//",), block_tokens=(("/*", "*/"),), strings=('"', "`"),
@@ -93,7 +128,7 @@ JAVA = _spec(
 )
 D_LANG = _spec(
     "D", line_tokens=("//",), block_tokens=(("/+", "+/"), ("/*", "*/")),
-    strings=('"', "`"), char_literals=True, features=frozenset({"raw_backtick"}),
+    strings=('"', "`"), char_literals=True, features=frozenset({"raw_backtick", "d_raw"}),
 )
 PHP = _spec(
     "PHP", line_tokens=("//",), block_tokens=(("/*", "*/"),), hash_is_comment=True,
@@ -315,8 +350,15 @@ _map(C_STYLE, "aidl c h cc hpp hxx hh proto thrift capnp fbs msg srv action idl 
                "vala vapi metal cl ispc cu cuh glsl vert frag geom comp tesc tese mesh task "
                "rgen rint rahit rchit rmiss rcall hlsl cg cginc shader compute wgsl gdshader "
                "sv svh vh pbxproj xcconfig modulemap")
-_map(JAVA, "java groovy gvy gy gsh gradle")
-_map(NESTED_C, "rs swift kt kts ktm scala sc dart zig zir v vv vsh res rei purs")
+_map(JAVA, "java gradle")
+_map(GROOVY, "groovy gvy gy gsh")
+_map(RUST, "rs")
+_map(SWIFT, "swift")
+_map(KOTLIN, "kt kts ktm scala sc")
+_map(DART, "dart")
+_map(ZIG, "zig zir")
+_map(V_LANG, "v vv vsh")
+_map(NESTED_C, "res rei purs")
 _map(CPP, "cpp cxx mm")
 _map(CSHARP, "cs csx cake")
 _map(GO, "go")
@@ -494,8 +536,8 @@ _SHEBANG_SPECS: dict[str, LangSpec] = {
     "ruby": RUBY, "perl": PERL, "php": PHP,
     "sh": SHELL, "bash": SHELL, "zsh": SHELL, "fish": SHELL, "ksh": SHELL,
     "dash": SHELL, "ash": SHELL, "pwsh": POWERSHELL, "powershell": POWERSHELL,
-    "lua": LUA, "rscript": HASH_CODE, "julia": JULIA, "groovy": JAVA,
-    "scala": NESTED_C, "kotlin": NESTED_C, "swift": NESTED_C,
+    "lua": LUA, "rscript": HASH_CODE, "julia": JULIA, "groovy": GROOVY,
+    "scala": KOTLIN, "kotlin": KOTLIN, "swift": SWIFT,
     "tclsh": TCL, "wish": TCL, "awk": HASH, "gawk": HASH, "sed": HASH,
     "make": HASH, "just": HASH, "nu": HASH, "elvish": HASH, "xonsh": PYTHON,
 }
@@ -530,7 +572,7 @@ def _spec_from_content(suffix: str, text: str) -> LangSpec | None:
     if suffix == ".v":
         if re.search(r"\b(Theorem|Lemma|Proof|Qed|Definition)\b", head):
             return _LANG_BY_SUFFIX.get(".coq")
-        return NESTED_C
+        return V_LANG
     if suffix == ".pro":
         if re.search(r"(?m)^\s*:-", head):
             return PERCENT
@@ -884,6 +926,28 @@ def _skip_heredoc_body(text: str, start: int, term: str) -> int:
 def _skip_prefixed_string(text: str, i: int, spec: LangSpec) -> int | None:
     """رشته‌های پیشونددار/خام خاص هر زبان؛ None یعنی اینجا رشته‌ای نیست."""
     features = spec.features
+    at_word_start = i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")
+    if (
+        "dart_raw" in features
+        and at_word_start
+        and text[i] == "r"
+        and i + 1 < len(text)
+        and text[i + 1] in "\"'"
+    ):
+        quote = text[i + 1]
+        if text.startswith(quote * 3, i + 1):
+            end = text.find(quote * 3, i + 4)
+            return len(text) if end == -1 else end + 3
+        end = text.find(quote, i + 2)
+        line_end = _line_end(text, i)
+        if end == -1 or end > line_end:
+            return line_end
+        return end + 1
+    if "d_raw" in features and at_word_start and text.startswith(('r"', 'x"'), i):
+        end = text.find('"', i + 2)
+        return len(text) if end == -1 else end + 1
+    if "d_raw" in features and at_word_start and text.startswith("q{", i):
+        return _skip_delimited(text, i + 1)
     if "rust_raw" in features:
         match = _RUST_RAW_RE.match(text, i)
         if match:
@@ -910,6 +974,21 @@ def _skip_prefixed_string(text: str, i: int, spec: LangSpec) -> int | None:
             closer = '"' * quotes
             end = text.find(closer, i + quotes)
             return len(text) if end == -1 else end + quotes
+        if text.startswith('$"', i) and not text.startswith('$"""', i):
+            cursor = i + 2
+            while cursor < len(text):
+                if text[cursor] == "\\":
+                    cursor += 2
+                    continue
+                if text[cursor] == '"':
+                    return cursor + 1
+                if text[cursor] == "{" and not text.startswith("{{", cursor):
+                    cursor = _skip_interp_expr(text, cursor + 1, spec)
+                    continue
+                if text[cursor] in "\r\n":
+                    return cursor
+                cursor += 1
+            return len(text)
         verbatim = re.match(r'(?:\$@|@\$|@|\$)"', text[i:])
         if verbatim:
             start = i + verbatim.end()
@@ -1039,6 +1118,12 @@ def find_comment_spans(text: str, spec: LangSpec) -> list[Span]:
                 prev = ""
                 continue
 
+        if "zig_multiline" in spec.features and line_start and text.startswith("\\\\", i):
+            i = _line_end(text, i)
+            prev = '"'
+            prev_word = ""
+            continue
+
         prefixed = _skip_prefixed_string(text, i, spec)
         if prefixed is not None:
             i = prefixed
@@ -1157,8 +1242,20 @@ def _is_string_start(text: str, i: int, spec: LangSpec, prev: str) -> bool:
         while cursor >= 0 and text[cursor] in " \t":
             cursor -= 1
         return cursor >= 0 and text[cursor] == "="
-    if char == "'" and spec.char_literals:
-        return _looks_like_char_literal(text, i)
+    if char == "'":
+        if (
+            i > 0
+            and text[i - 1].isdigit()
+            and i + 1 < len(text)
+            and text[i + 1].isdigit()
+        ):
+            return False
+        if spec.char_literals and _looks_like_char_literal(text, i):
+            return True
+        if spec.single_quote_strings:
+            return True
+        if spec.char_literals:
+            return False
     return True
 
 def _looks_like_char_literal(text: str, i: int) -> bool:
@@ -1196,42 +1293,74 @@ def _find_block_end(text: str, start: int, opener: str, closer: str, nested: boo
 def _skip_string(text: str, start: int, spec: LangSpec) -> int:
     quote = text[start]
     triple = quote * 3
-    if spec.triple_strings and quote in "\"'" and text.startswith(triple, start):
-        end = text.find(triple, start + 3)
-        return len(text) if end == -1 else end + 3
-
-    cursor = start + 1
+    is_triple = bool(
+        spec.triple_strings and quote in "\"'" and text.startswith(triple, start)
+    )
+    cursor = start + (3 if is_triple else 1)
     while cursor < len(text):
         char = text[cursor]
+        if "swift_interp" in spec.features and text.startswith("\\(", cursor):
+            cursor = _skip_interp_expr(text, cursor + 2, spec)
+            continue
         if char == "\\" and "raw_backtick" not in spec.features:
             cursor += 2
             continue
-        if char == quote:
+        if is_triple and text.startswith(triple, cursor):
+            return cursor + 3
+        if not is_triple and char == quote:
             if "doubled_quote" in spec.features and text.startswith(quote * 2, cursor):
                 cursor += 2
                 continue
             return cursor + 1
-        if char in "\r\n" and quote != "`":
+        if char in "\r\n" and not is_triple and quote != "`":
             return cursor
-        if quote == "`" and char == "$" and text.startswith("${", cursor):
-            cursor = _skip_template_expr(text, cursor + 2)
+        if (
+            "dollar_interp" in spec.features
+            and (quote != "'" or "dollar_interp_single" in spec.features)
+            and text.startswith("${", cursor)
+        ):
+            cursor = _skip_interp_expr(text, cursor + 2, spec)
+            continue
+        if quote == "`" and text.startswith("${", cursor):
+            cursor = _skip_interp_expr(text, cursor + 2, JS)
             continue
         cursor += 1
     return len(text)
 
-def _skip_template_expr(text: str, start: int) -> int:
+def _skip_interp_expr(text: str, start: int, spec: LangSpec) -> int:
+    """عبارت داخل ${...} / \\(...) / {...}؛ رشته و کامنت تودرتو امن است."""
     depth = 1
+    parens = 0
     cursor = start
     while cursor < len(text) and depth > 0:
         char = text[cursor]
+        if text.startswith("//", cursor):
+            cursor = _line_end(text, cursor)
+            continue
+        if text.startswith("/*", cursor):
+            cursor = _find_block_end(text, cursor, "/*", "*/", spec.nested_blocks)
+            continue
+        if char in spec.strings and _is_string_start(text, cursor, spec, ""):
+            cursor = _skip_string(text, cursor, spec)
+            continue
         if char == "{":
             depth += 1
         elif char == "}":
             depth -= 1
-        elif char in "\"'`":
-            cursor = _skip_string(text, cursor, JS) - 1
+            if depth == 0:
+                return cursor + 1
+        elif char == "(":
+            parens += 1
+        elif char == ")":
+            if parens:
+                parens -= 1
+            elif "swift_interp" in spec.features and depth == 1:
+                return cursor + 1
         cursor += 1
     return cursor
+
+def _skip_template_expr(text: str, start: int) -> int:
+    return _skip_interp_expr(text, start, JS)
 
 def _split_lines(text: str) -> list[tuple[int, str, str]]:
     """(offset, body, ending) برای هر خط؛ CRLF/CR/LF دقیق حفظ می‌شود."""

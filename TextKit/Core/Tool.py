@@ -54,7 +54,12 @@ class Tool(ABC):
             return True
         if kind.kind == "binary":
             return False
-        return path.is_file() and not is_binary(path)
+        if not path.is_file():
+            return False
+        try:
+            return not is_binary(path)
+        except OSError:
+            return True
 
     def describe(self) -> dict[str, object]:
         return {"name": self.name, "title": self.title, "description": self.description}
@@ -67,13 +72,14 @@ class Tool(ABC):
 
 def discover_files(roots: Iterable[Path], config: Config, tool: Tool) -> list[Path]:
     """پیمایش مسیرها و برگرداندن فایل‌های قابل پردازش (بدون تکرار)."""
-    excluded_dirs = config.excluded_dirs
-    excluded_files = config.excluded_files
+    excluded_dirs = {name.lower() for name in config.excluded_dirs}
+    excluded_files = {name.lower() for name in config.excluded_files}
     found: dict[Path, None] = {}
 
     for root in roots:
         root = root.expanduser()
-        if root.is_file():
+        explicit_file = root.is_file()
+        if explicit_file:
             candidates: Iterator[Path] = iter((root,))
         elif root.is_dir():
             candidates = _walk(root, excluded_dirs, config.follow_symlinks)
@@ -81,7 +87,10 @@ def discover_files(roots: Iterable[Path], config: Config, tool: Tool) -> list[Pa
             continue
 
         for file_path in candidates:
-            if file_path.name in excluded_files or _is_excluded_name(file_path.name):
+            if not explicit_file and (
+                file_path.name.lower() in excluded_files
+                or _is_excluded_name(file_path.name)
+            ):
                 continue
             if (
                 not config.follow_symlinks
@@ -101,21 +110,36 @@ def discover_files(roots: Iterable[Path], config: Config, tool: Tool) -> list[Pa
 def _is_excluded_name(name: str) -> bool:
     """فایل‌هایی که پردازش خودکارشان خطرناک/بی‌معناست: پشتیبان، minified، source-map."""
     lower = name.lower()
-    return lower.endswith((".bak", ".min.js", ".min.css", ".js.map", ".css.map", ".lockb"))
+    return lower.endswith((".bak", ".min.js", ".min.css", ".js.map", ".css.map", ".lockb")) or (
+        lower.startswith(".") and lower.endswith(".tmp")
+    )
 
-def _walk(root: Path, excluded_dirs: frozenset[str], follow_symlinks: bool) -> Iterator[Path]:
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=follow_symlinks):
+def _walk(root: Path, excluded_dirs: set[str], follow_symlinks: bool) -> Iterator[Path]:
+    def _onerror(exc: OSError) -> None:
+        raise exc
+
+    visited: set[tuple[int, int]] = set()
+    for dirpath, dirnames, filenames in os.walk(
+        root, followlinks=follow_symlinks, onerror=_onerror
+    ):
+        if follow_symlinks:
+            stat = Path(dirpath).stat()
+            identity = (stat.st_dev, stat.st_ino)
+            if identity in visited:
+                dirnames[:] = []
+                continue
+            visited.add(identity)
         dirnames[:] = sorted(
             d
             for d in dirnames
-            if d not in excluded_dirs
+            if d.lower() not in excluded_dirs
             and (follow_symlinks or not (Path(dirpath) / d).is_symlink())
         )
         base = Path(dirpath)
         for filename in sorted(filenames):
             yield base / filename
 
-def guard_binary(path: Path, tool: Tool) -> bool:
+def guard_binary(path: Path) -> bool:
     """آیا این فایل مجاز به پردازش است؟
 
     فرمت دودویی شناخته‌شده هرگز پردازش نمی‌شود. بقیه — حتی پسوند
@@ -152,7 +176,7 @@ class ChainTool(Tool):
         notes: list[str] = []
         current = text
         for tool in self.tools:
-            if path is not None and not tool.accepts(path):
+            if path is not None and path.exists() and not tool.accepts(path):
                 continue
             result = tool.transform(current, path)
             current = result.text
@@ -167,7 +191,7 @@ def process_file(path: Path, tool: Tool) -> FileResult:
     config = tool.config
 
     try:
-        if not guard_binary(path, tool):
+        if not guard_binary(path):
             return FileResult(
                 path, Outcome.SKIPPED, message="فایل دودویی", duration_ms=_ms(started)
             )
@@ -180,7 +204,8 @@ def process_file(path: Path, tool: Tool) -> FileResult:
                 path,
                 Outcome.UNCHANGED,
                 message="تغییری لازم نبود",
-                preview_before=tool.preview(source.text),
+                preview_before=tool.preview(source.text, lines=200),
+                preview_after=tool.preview(source.text, lines=200),
                 duration_ms=_ms(started),
             )
 
@@ -191,8 +216,8 @@ def process_file(path: Path, tool: Tool) -> FileResult:
                 changes=result.changes,
                 message=result.note or f"{result.changes} تغییر (آزمایشی)",
                 detail="dry-run",
-                preview_before=tool.preview(source.text),
-                preview_after=tool.preview(result.text),
+                preview_before=tool.preview(source.text, lines=200),
+                preview_after=tool.preview(result.text, lines=200),
                 duration_ms=_ms(started),
             )
 
@@ -202,8 +227,8 @@ def process_file(path: Path, tool: Tool) -> FileResult:
             Outcome.CHANGED,
             changes=result.changes,
             message=result.note or f"{result.changes} تغییر",
-            preview_before=tool.preview(source.text),
-            preview_after=tool.preview(result.text),
+            preview_before=tool.preview(source.text, lines=200),
+            preview_after=tool.preview(result.text, lines=200),
             duration_ms=_ms(started),
         )
     except Exception as exc:

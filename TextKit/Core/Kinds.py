@@ -27,7 +27,7 @@ def _ext(*groups: str) -> frozenset[str]:
 _DOCS = _ext(
     "txt text log err trace nfo diz ans asc me 1st md markdown mdx mdown mkd mkdn mdwn mdtxt "
     "mdtext rst rest rtxt adoc asciidoc ad org textile wiki creole mediawiki pod rdoc tex latex "
-    "ltx sty cls bib bst dtx ins typ typst texi texinfo info man troff groff rtf qmd rmd ipynb "
+    "ltx sty bib bst dtx ins typ typst texi texinfo info man troff groff rtf qmd rmd ipynb "
     "1 2 3 4 5 6 7 8 9 lrc"
 )
 _MARKUP = _ext(
@@ -75,7 +75,7 @@ _DB = _ext(
     "dax pq mquery"
 )
 _MISC = _ext(
-    "pem crt cer key pub sig sha256 sha512 sha1 md5 po pot diff patch rej orig hex ihex srec "
+    "pem crt cer key pub sha256 sha512 sha1 md5 po pot diff patch rej orig hex ihex srec "
     "mot s19 s28 s37 lst map sym dxf gltf wkt graphml gml dot gv puml plantuml mmd mermaid d2 "
     "bpmn dmn xmi uml sysml feature story robot resource bdf fea glyphs sfd abc ly ily ovf pfa "
     "musicxml mei kern krn mscx rpp mdl nb wl wls sage gap mag singular sps sas do ado fasta fa "
@@ -216,13 +216,13 @@ def classify(path: Path) -> FileKind:
         return FileKind("text", name, True)
     if name.endswith((".dockerfile", ".containerfile")):
         return FileKind("dockerfile", ".dockerfile", True)
+    if compound in COMPOUND_BINARY_EXTENSIONS or suffix in BINARY_EXTENSIONS:
+        return FileKind("binary", compound or suffix, False)
     if any(
         name == prefix or name.startswith((f"{prefix}.", f"{prefix}-", f"{prefix}_"))
         for prefix in _PLAIN_PREFIXES
     ):
         return FileKind("plain", suffix, True)
-    if compound in COMPOUND_BINARY_EXTENSIONS:
-        return FileKind("binary", compound, False)
     if compound in COMPOUND_TEXT_EXTENSIONS:
         return FileKind("text", suffix, True)
     if suffix in PLAIN_TEXT_EXTENSIONS:

@@ -24,10 +24,6 @@ class FileResult:
     preview_after: str = ""
     duration_ms: float = 0.0
 
-    @property
-    def ok(self) -> bool:
-        return self.outcome is not Outcome.FAILED
-
     def to_dict(self) -> dict[str, Any]:
         return {
             "path": str(self.path),

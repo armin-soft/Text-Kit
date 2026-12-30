@@ -2,25 +2,27 @@
 
 from __future__ import annotations
 
+import codecs
 import json
 from pathlib import Path
 from typing import Annotated, Any, NoReturn
 
 import typer
+from rich.markup import escape as markup_escape
 
 from . import __version__
 from .Core import Config, Tool, create, create_chain, load_config, run_tool, tool_names
 from .Core.Kinds import supported_extensions
 from .Core.Result import Stats
 from .Errors import TextKitError
-from .Tools.Blank_Lines import BlankLineMode, BlankLineTool
+from .Tools.BlankLines import BlankLineMode, BlankLineTool
 from .Tools.Comments import CommentMode, CommentTool, supported_languages
 from .Tools.Zwnj import ZwnjMode, ZwnjTool
 from .Ui import banner, failure_table, make_console, progress_bar, result_line, summary_panel
 
 app = typer.Typer(
     name="textkit",
-    help="TextKit — پاک‌سازی متن و کد با رابط مدرن. نسل ۱۴ (۲۰۲۷).",
+    help="TextKit 1.0.0 — پاک‌سازی متن و کد با رابط مدرن (نسل ۲۰۲۷).",
     add_completion=True,
     no_args_is_help=True,
     rich_markup_mode="rich",
@@ -36,15 +38,16 @@ def _version(value: bool) -> None:
 def _build_config(
     roots: list[Path],
     *,
-    dry_run: bool,
-    backup: bool,
-    verbose: bool,
-    workers: int,
+    dry_run: bool | None,
+    backup: bool | None,
+    verbose: bool | None,
+    workers: int | None,
     config_file: Path | None,
     encoding: list[str] | None,
 ) -> Config:
+    roots[:] = [root.expanduser() for root in roots]
     for root in roots:
-        if not root.expanduser().exists():
+        if not root.exists():
             typer.secho(f"مسیر وجود ندارد: {root}", err=True, fg=typer.colors.RED)
             raise typer.Exit(2)
     try:
@@ -59,6 +62,15 @@ def _build_config(
         "workers": workers,
     }
     if encoding:
+        for name in encoding:
+            try:
+                decoded = codecs.getincrementaldecoder(name)(errors="strict").decode(b"a")
+            except (LookupError, UnicodeDecodeError):
+                typer.secho(f"کدگذاری ناشناخته: {name}", err=True, fg=typer.colors.RED)
+                raise typer.Exit(2) from None
+            if not isinstance(decoded, str):
+                typer.secho(f"کدگذاری غیرمتنی مجاز نیست: {name}", err=True, fg=typer.colors.RED)
+                raise typer.Exit(2)
         overrides["encodings"] = tuple(encoding)
     return base.merged(**overrides)
 
@@ -77,18 +89,23 @@ def _execute(tool: Tool, roots: list[Path], *, as_json: bool, quiet: bool) -> No
 
     if as_json:
         stats = run_tool(tool, roots)
+        stats.duration_ms = (time.perf_counter() - started) * 1000
     else:
-        files = discover_files(roots, tool.config, tool)
+        try:
+            files = discover_files(roots, tool.config, tool)
+        except OSError as exc:
+            console.print(f"[red]خطا در پیمایش مسیر:[/] {markup_escape(str(exc))}")
+            raise typer.Exit(1) from exc
         if not files:
             console.print("[yellow]فایلی برای پردازش یافت نشد.[/]")
             raise typer.Exit(0)
 
         console.print(
-            f"[dim]ریشه:[/] {' · '.join(str(r) for r in roots)}  "
+            f"[dim]ریشه:[/] {' · '.join(markup_escape(str(r)) for r in roots)}  "
             f"[dim]·[/]  {len(files)} فایل  [dim]·[/]  {tool.title}"
         )
         workers = min(tool.config.max_workers, max(1, len(files)))
-        with progress_bar(console, len(files)) as progress:
+        with progress_bar(console) as progress:
             task = progress.add_task(tool.title, total=len(files))
             if workers == 1:
                 results = (process_file(path, tool) for path in files)
@@ -139,10 +156,10 @@ def zwnj_cmd(
             help="preserve (پیش‌فرض): فقط نویسه‌های نامرئی · space/remove/narrow: تبدیل نیم‌فاصله",
         ),
     ] = ZwnjMode.PRESERVE,
-    dry_run: Annotated[bool, typer.Option("--dry-run", "-n", help="فقط نمایش، بدون نوشتن")] = False,
-    backup: Annotated[bool, typer.Option("--backup", "-b", help="ساخت نسخه پشتیبان .bak")] = False,
-    verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False,
-    workers: Annotated[int, typer.Option("--workers", "-w", help="0 = خودکار", min=0)] = 0,
+    dry_run: Annotated[bool | None, typer.Option("--dry-run/--no-dry-run", "-n")] = None,
+    backup: Annotated[bool | None, typer.Option("--backup/--no-backup", "-b", help="ساخت نسخه پشتیبان .bak")] = None,
+    verbose: Annotated[bool | None, typer.Option("--verbose/--no-verbose", "-v")] = None,
+    workers: Annotated[int | None, typer.Option("--workers", "-w", help="0 = خودکار", ge=0, le=256)] = None,
     encoding: Annotated[list[str] | None, typer.Option("--encoding", "-e")] = None,
     config_file: Annotated[Path | None, typer.Option("--config", "-c")] = None,
     json_out: Annotated[bool, typer.Option("--json", help="خروجی JSON ماشین‌خوان")] = False,
@@ -164,10 +181,10 @@ def zwnj_cmd(
 @app.command("emoji")
 def emoji_cmd(
     roots: Annotated[list[Path] | None, typer.Argument(help=ROOT_HELP)] = None,
-    dry_run: Annotated[bool, typer.Option("--dry-run", "-n")] = False,
-    backup: Annotated[bool, typer.Option("--backup", "-b")] = False,
-    verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False,
-    workers: Annotated[int, typer.Option("--workers", "-w", min=0)] = 0,
+    dry_run: Annotated[bool | None, typer.Option("--dry-run/--no-dry-run", "-n")] = None,
+    backup: Annotated[bool | None, typer.Option("--backup/--no-backup", "-b")] = None,
+    verbose: Annotated[bool | None, typer.Option("--verbose/--no-verbose", "-v")] = None,
+    workers: Annotated[int | None, typer.Option("--workers", "-w", ge=0, le=256)] = None,
     encoding: Annotated[list[str] | None, typer.Option("--encoding", "-e")] = None,
     config_file: Annotated[Path | None, typer.Option("--config", "-c")] = None,
     json_out: Annotated[bool, typer.Option("--json")] = False,
@@ -192,11 +209,11 @@ def emoji_cmd(
 def blank_lines_cmd(
     roots: Annotated[list[Path] | None, typer.Argument(help=ROOT_HELP)] = None,
     mode: Annotated[BlankLineMode, typer.Option("--mode", "-m")] = BlankLineMode.COLLAPSE,
-    max_blank: Annotated[int, typer.Option("--max-blank", help="حداکثر خط خالی مجاز", min=0)] = 1,
-    dry_run: Annotated[bool, typer.Option("--dry-run", "-n")] = False,
-    backup: Annotated[bool, typer.Option("--backup", "-b")] = False,
-    verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False,
-    workers: Annotated[int, typer.Option("--workers", "-w", min=0)] = 0,
+    max_blank: Annotated[int, typer.Option("--max-blank", help="حداکثر خط خالی مجاز", ge=0)] = 1,
+    dry_run: Annotated[bool | None, typer.Option("--dry-run/--no-dry-run", "-n")] = None,
+    backup: Annotated[bool | None, typer.Option("--backup/--no-backup", "-b")] = None,
+    verbose: Annotated[bool | None, typer.Option("--verbose/--no-verbose", "-v")] = None,
+    workers: Annotated[int | None, typer.Option("--workers", "-w", ge=0, le=256)] = None,
     encoding: Annotated[list[str] | None, typer.Option("--encoding", "-e")] = None,
     config_file: Annotated[Path | None, typer.Option("--config", "-c")] = None,
     json_out: Annotated[bool, typer.Option("--json")] = False,
@@ -221,10 +238,10 @@ def comments_cmd(
     roots: Annotated[list[Path] | None, typer.Argument(help=ROOT_HELP)] = None,
     mode: Annotated[CommentMode, typer.Option("--mode", "-m")] = CommentMode.ALL,
     keep_docstrings: Annotated[bool, typer.Option("--keep-docstrings/--drop-docstrings")] = True,
-    dry_run: Annotated[bool, typer.Option("--dry-run", "-n")] = False,
-    backup: Annotated[bool, typer.Option("--backup", "-b")] = False,
-    verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False,
-    workers: Annotated[int, typer.Option("--workers", "-w", min=0)] = 0,
+    dry_run: Annotated[bool | None, typer.Option("--dry-run/--no-dry-run", "-n")] = None,
+    backup: Annotated[bool | None, typer.Option("--backup/--no-backup", "-b")] = None,
+    verbose: Annotated[bool | None, typer.Option("--verbose/--no-verbose", "-v")] = None,
+    workers: Annotated[int | None, typer.Option("--workers", "-w", ge=0, le=256)] = None,
     encoding: Annotated[list[str] | None, typer.Option("--encoding", "-e")] = None,
     config_file: Annotated[Path | None, typer.Option("--config", "-c")] = None,
     json_out: Annotated[bool, typer.Option("--json")] = False,
@@ -247,10 +264,10 @@ def comments_cmd(
 @app.command("all")
 def all_cmd(
     roots: Annotated[list[Path] | None, typer.Argument(help=ROOT_HELP)] = None,
-    dry_run: Annotated[bool, typer.Option("--dry-run", "-n")] = False,
-    backup: Annotated[bool, typer.Option("--backup", "-b")] = False,
-    verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False,
-    workers: Annotated[int, typer.Option("--workers", "-w", min=0)] = 0,
+    dry_run: Annotated[bool | None, typer.Option("--dry-run/--no-dry-run", "-n")] = None,
+    backup: Annotated[bool | None, typer.Option("--backup/--no-backup", "-b")] = None,
+    verbose: Annotated[bool | None, typer.Option("--verbose/--no-verbose", "-v")] = None,
+    workers: Annotated[int | None, typer.Option("--workers", "-w", ge=0, le=256)] = None,
     encoding: Annotated[list[str] | None, typer.Option("--encoding", "-e")] = None,
     config_file: Annotated[Path | None, typer.Option("--config", "-c")] = None,
     json_out: Annotated[bool, typer.Option("--json")] = False,
@@ -283,7 +300,11 @@ def tui_cmd(
         typer.echo(f"Textual نصب نیست: {exc}", err=True)
         raise typer.Exit(4) from exc
 
-    TextKitApp(root=root or Path.cwd(), dry_run=dry_run).run()
+    target = (root or Path.cwd()).expanduser()
+    if not target.exists():
+        typer.secho(f"مسیر وجود ندارد: {target}", err=True, fg=typer.colors.RED)
+        raise typer.Exit(2)
+    TextKitApp(root=target, dry_run=dry_run).run()
 
 @app.command("info")
 def info_cmd(

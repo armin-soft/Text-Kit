@@ -25,25 +25,9 @@ class DecodingError(TextKitError):
 
     exit_code = 2
 
-class UnsupportedFileError(TextKitError):
-    """نوع فایل پشتیبانی نمی‌شود."""
-
-    exit_code = 3
-
 class ConfigError(TextKitError):
     """خطا در خواندن/اعتبارسنجی پیکربندی."""
 
     exit_code = 4
 
-class UserAbort(TextKitError):
-    """کاربر عملیات را لغو کرد."""
-
-    exit_code = 130
-
-__all__ = [
-    "ConfigError",
-    "DecodingError",
-    "TextKitError",
-    "UnsupportedFileError",
-    "UserAbort",
-]
+__all__ = ["ConfigError", "DecodingError", "TextKitError"]

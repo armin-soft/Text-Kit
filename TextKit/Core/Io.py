@@ -21,7 +21,6 @@ from ..Errors import DecodingError
 from .Config import Config
 
 BINARY_PROBE = b"\x00"
-SNIFF_BYTES = 65_536
 
 TRUSTED_ENCODINGS: frozenset[str] = frozenset(
     {
@@ -50,8 +49,8 @@ TRUSTED_ENCODINGS: frozenset[str] = frozenset(
         "mac-roman",
         "cp932",
         "shift_jis",
-        "euc-jp",
-        "euc-kr",
+        "euc_jp",
+        "euc_kr",
         "cp949",
         "gb2312",
         "gb18030",
@@ -69,6 +68,8 @@ class TextFile:
     encoding: str
     bom: bytes = b""
     newline: str = "\n"
+    mtime_ns: int = 0
+    size: int = -1
 
     def with_text(self, new_text: str) -> TextFile:
         return TextFile(
@@ -77,6 +78,8 @@ class TextFile:
             encoding=self.encoding,
             bom=self.bom,
             newline=self.newline,
+            mtime_ns=self.mtime_ns,
+            size=self.size,
         )
 
 def looks_binary(data: bytes) -> bool:
@@ -86,6 +89,11 @@ def looks_binary(data: bytes) -> bool:
     تشخیص دقیق آن در ``detect_encoding`` انجام می‌شود.
     """
     if not data:
+        return False
+    if data.startswith(
+        (codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE, codecs.BOM_UTF8,
+         codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)
+    ):
         return False
     if BINARY_PROBE in data:
         return not _utf16_or_32_pattern(data)
@@ -97,31 +105,38 @@ def _utf16_or_32_pattern(data: bytes) -> bool:
     sample = data[:4096]
     if len(sample) < 4:
         return False
-    pairs = len(sample) // 2
-    for zero_side in (1, 0):
-        hits = [
-            sample[2 * i + (1 - zero_side)]
-            for i in range(pairs)
-            if sample[2 * i + zero_side] == 0 and sample[2 * i + (1 - zero_side)] != 0
-        ]
-        if len(hits) / pairs > 0.60 and sum(1 for b in hits if 0x09 <= b < 0x7F) / len(hits) > 0.80:
+    for encoding, unit in (("utf-32-le", 4), ("utf-32-be", 4),
+                           ("utf-16-le", 2), ("utf-16-be", 2)):
+        chunk = sample[: len(sample) - (len(sample) % unit)]
+        try:
+            decoded = chunk.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+        if not decoded:
+            continue
+        printable = sum(
+            1 for ch in decoded if ch in "\t\r\n " or ch.isprintable()
+        )
+        controls = sum(1 for ch in decoded if ord(ch) < 0x20 and ch not in "\t\r\n")
+        if controls == 0 and printable / len(decoded) > 0.95:
+            if unit == 4 and sample.count(0) / len(sample) < 0.5:
+                continue
             return True
     return False
 
 def is_binary(path: Path, *, probe: int = 65_536) -> bool:
     """تشخیص دودویی بودن با کاوش ابتدای فایل."""
-    try:
-        with path.open("rb") as handle:
-            return looks_binary(handle.read(probe))
-    except OSError:
-        return True
+    with path.open("rb") as handle:
+        return looks_binary(handle.read(probe))
 
 def detect_newline(text: str) -> str:
     """پرتکرارترین سبک پایان‌خط را برمی‌گرداند."""
     crlf = text.count("\r\n")
     cr = text.count("\r") - crlf
     lf = text.count("\n") - crlf
-    return max((("\r\n", crlf), ("\r", cr), ("\n", lf)), key=lambda item: item[1])[0]
+    if crlf == cr == lf == 0:
+        return "\n"
+    return max((("\n", lf), ("\r\n", crlf), ("\r", cr)), key=lambda item: item[1])[0]
 
 def detect_encoding(path: Path, config: Config) -> tuple[str, bytes]:
     """کدگذاری و BOM فایل را تشخیص می‌دهد."""
@@ -194,10 +209,7 @@ def read_text_file(path: Path, config: Config) -> TextFile:
     except OSError as exc:
         raise DecodingError(f"خواندن فایل ناموفق بود: {path}", hint=str(exc)) from exc
 
-    if encoding.startswith("utf-") or bom:
-        candidates = [encoding]
-    else:
-        candidates = [encoding, *(e for e in config.encodings if e != encoding)]
+    candidates = [encoding, *(e for e in config.encodings if e != encoding)]
     text: str | None = None
     used = encoding
     for candidate in candidates:
@@ -214,6 +226,13 @@ def read_text_file(path: Path, config: Config) -> TextFile:
         )
     if bom and text.startswith("\ufeff"):
         text = text[1:]
+    if not bom and used == "utf-8-sig":
+        used = "utf-8"
+    if not bom and used == "utf-16":
+        used = "utf-16-le"
+    if not bom and used == "utf-32":
+        used = "utf-32-le"
+    stat = path.stat()
 
     return TextFile(
         path=path,
@@ -221,13 +240,12 @@ def read_text_file(path: Path, config: Config) -> TextFile:
         encoding=used,
         bom=bom,
         newline=detect_newline(text),
+        mtime_ns=stat.st_mtime_ns,
+        size=stat.st_size,
     )
 
 def write_text_file(file: TextFile, *, backup: bool = False) -> None:
     """نوشتن اتمیک با حفظ کدگذاری، BOM و سبک پایان‌خط."""
-    if backup:
-        shutil.copy2(file.path, file.path.with_name(file.path.name + ".bak"))
-
     try:
         data = file.text.encode(file.encoding)
     except (UnicodeEncodeError, LookupError) as exc:
@@ -237,7 +255,16 @@ def write_text_file(file: TextFile, *, backup: bool = False) -> None:
         ) from exc
     if file.bom and not data.startswith(file.bom):
         data = file.bom + data
+    if backup:
+        shutil.copy2(file.path, file.path.with_name(file.path.name + ".bak"))
 
+    if file.size >= 0:
+        current = file.path.stat()
+        if current.st_mtime_ns != file.mtime_ns or current.st_size != file.size:
+            raise DecodingError(
+                f"فایل حین پردازش تغییر کرده است: {file.path}",
+                hint="دوباره اجرا کنید؛ فایل دست‌نخورده ماند",
+            )
     fd, tmp_name = tempfile.mkstemp(
         dir=file.path.parent, prefix=f".{file.path.name}.", suffix=".tmp"
     )
@@ -249,6 +276,12 @@ def write_text_file(file: TextFile, *, backup: bool = False) -> None:
         if file.path.exists():
             shutil.copymode(file.path, tmp_name)
         Path(tmp_name).replace(file.path)
+        if os.name == "posix":
+            dir_fd = os.open(file.path.parent, os.O_RDONLY)
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
     except Exception:
         Path(tmp_name).unlink(missing_ok=True)
         raise

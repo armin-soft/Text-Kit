@@ -24,8 +24,8 @@ OUTCOME_STYLE = {
     Outcome.FAILED: ("✗", "bold red"),
 }
 
-def make_console(*, quiet: bool = False, force_terminal: bool | None = None) -> Console:
-    return Console(quiet=quiet, force_terminal=force_terminal, highlight=False, soft_wrap=False)
+def make_console(*, quiet: bool = False) -> Console:
+    return Console(quiet=quiet, highlight=False, soft_wrap=False)
 
 def banner(console: Console, version: str) -> None:
     text = Text()
@@ -34,7 +34,7 @@ def banner(console: Console, version: str) -> None:
     text.append("پاک‌سازی متن و کد — نسل ۲۰۲۷", style="italic #a78bfa")
     console.print(Panel(text, border_style="#6d28d9", padding=(0, 1)))
 
-def progress_bar(console: Console, total: int) -> Progress:
+def progress_bar(console: Console) -> Progress:
     return Progress(
         SpinnerColumn(style="#a78bfa"),
         TextColumn("[bold]{task.description}"),
@@ -52,7 +52,7 @@ def result_line(result: FileResult, *, root: str = "") -> Text:
         try:
             from pathlib import Path
 
-            path = str(result.path.relative_to(Path(root).resolve()))
+            path = str(result.path.relative_to(Path(root).expanduser().resolve()))
         except ValueError:
             pass
     line = Text()
@@ -88,7 +88,7 @@ def failure_table(console: Console, stats: Stats) -> None:
     table.add_column("فایل", overflow="fold")
     table.add_column("علت", style="red", overflow="fold")
     for result in stats.failures:
-        table.add_row(str(result.path), result.detail or result.message)
+        table.add_row(Text(str(result.path)), Text(result.detail or result.message))
     console.print(table)
 
 __all__ = [

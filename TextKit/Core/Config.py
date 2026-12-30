@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import codecs
 import tomllib
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -13,7 +14,7 @@ from typing import Any
 
 from ..Errors import ConfigError
 
-CONFIG_FILENAMES = ("textkit.toml", ".textkit.toml")
+CONFIG_FILENAMES = ("TextKit.toml", ".TextKit.toml", "textkit.toml", ".textkit.toml")
 
 DEFAULT_EXCLUDED_DIRS: frozenset[str] = frozenset(
     {
@@ -97,6 +98,21 @@ class Config:
     verbose: bool = False
     follow_symlinks: bool = False
 
+    def __post_init__(self) -> None:
+        if isinstance(self.encodings, str) or not self.encodings:
+            raise ConfigError("encodings باید فهرست غیرخالی از نام کدگذاری‌ها باشد")
+        for name in self.encodings:
+            try:
+                decoded = codecs.getincrementaldecoder(name)(errors="strict").decode(b"a")
+            except (LookupError, UnicodeDecodeError) as exc:
+                raise ConfigError(f"کدگذاری ناشناخته یا غیرمتنی: {name}") from exc
+            if not isinstance(decoded, str):
+                raise ConfigError(f"کدگذاری غیرمتنی مجاز نیست: {name}")
+        if not 0 <= self.workers <= 256:
+            raise ConfigError("workers باید بین 0 و 256 باشد")
+        if not 1024 <= self.chunk_size <= 16 * 1024 * 1024:
+            raise ConfigError("chunk_size باید بین 1024 و 16777216 باشد")
+
     @property
     def max_workers(self) -> int:
         import os
@@ -105,10 +121,11 @@ class Config:
 
     def merged(self, **overrides: Any) -> Config:
         """نسخه‌ای از پیکربندی با مقادیر جایگزین (فقط کلیدهای موجود)."""
+        unknown = sorted(set(overrides) - set(self.__slots__))
+        if unknown:
+            raise ConfigError(f"کلید ناشناخته در پیکربندی: {', '.join(unknown)}")
         valid: dict[str, Any] = {
-            key: value
-            for key, value in overrides.items()
-            if key in self.__slots__ and value is not None
+            key: value for key, value in overrides.items() if value is not None
         }
         return replace(self, **valid) if valid else self
 
@@ -126,10 +143,7 @@ class Config:
         }
 
 def _coerce(raw: dict[str, object]) -> Config:
-    known = {
-        "excluded_dirs", "excluded_files", "encodings", "workers", "chunk_size",
-        "dry_run", "backup", "verbose", "follow_symlinks",
-    }
+    known = set(Config.__slots__)
     unknown = sorted(set(raw) - known)
     if unknown:
         raise ConfigError(
@@ -142,7 +156,8 @@ def _coerce(raw: dict[str, object]) -> Config:
             value = raw[key]
             if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
                 raise ConfigError(f"پیکربندی {key} باید فهرستی از رشته‌ها باشد")
-            data[key] = frozenset(value)
+            defaults = DEFAULT_EXCLUDED_DIRS if key == "excluded_dirs" else DEFAULT_EXCLUDED_FILES
+            data[key] = defaults | frozenset(value)
     if "encodings" in raw:
         encodings = raw["encodings"]
         if (
@@ -151,19 +166,23 @@ def _coerce(raw: dict[str, object]) -> Config:
             or not all(isinstance(v, str) and v for v in encodings)
         ):
             raise ConfigError("پیکربندی encodings باید فهرست غیرخالی از نام کدگذاری‌ها باشد")
-        import codecs
-
         for name in encodings:
             try:
                 codecs.lookup(str(name))
             except LookupError as exc:
                 raise ConfigError(f"کدگذاری ناشناخته در پیکربندی: {name}") from exc
         data["encodings"] = tuple(str(v) for v in encodings)
-    for key, minimum in (("workers", 0), ("chunk_size", 1024)):
+    for key, minimum, maximum in (("workers", 0, 256), ("chunk_size", 1024, 16 * 1024 * 1024)):
         if key in raw:
             value = raw[key]
-            if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
-                raise ConfigError(f"پیکربندی {key} باید عدد صحیح >= {minimum} باشد")
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, int)
+                or not minimum <= value <= maximum
+            ):
+                raise ConfigError(
+                    f"پیکربندی {key} باید عدد صحیح بین {minimum} و {maximum} باشد"
+                )
             data[key] = value
     for key in ("dry_run", "backup", "verbose", "follow_symlinks"):
         if key in raw:
@@ -175,7 +194,7 @@ def _coerce(raw: dict[str, object]) -> Config:
 
 def find_config_file(start: Path | None = None) -> Path | None:
     """نزدیک‌ترین فایل پیکربندی را از `start` به سمت بالا جست‌وجو می‌کند."""
-    current = (start or Path.cwd()).resolve()
+    current = (start or Path.cwd()).expanduser().resolve()
     if current.is_file():
         current = current.parent
     for directory in (current, *current.parents):
@@ -187,7 +206,7 @@ def find_config_file(start: Path | None = None) -> Path | None:
 
 def load_config(path: Path | None = None, *, search_from: Path | None = None) -> Config:
     """پیکربندی را می‌خواند؛ در نبود فایل، مقادیر پیش‌فرض برمی‌گردد."""
-    config_path = path or find_config_file(search_from)
+    config_path = path.expanduser() if path else find_config_file(search_from)
     if config_path is None:
         return Config()
     try:
@@ -199,6 +218,12 @@ def load_config(path: Path | None = None, *, search_from: Path | None = None) ->
             hint=f"{type(exc).__name__}: {exc}",
         ) from exc
 
+    if "textkit" in payload and len(payload) > 1:
+        extra = sorted(set(payload) - {"textkit"})
+        raise ConfigError(
+            f"کلید ناشناخته در پیکربندی: {', '.join(extra)}",
+            hint="همه تنظیمات باید داخل بخش [textkit] باشند",
+        )
     section = payload.get("textkit", payload)
     if not isinstance(section, dict):
         raise ConfigError("ساختار فایل پیکربندی معتبر نیست", hint="بخش [textkit] باید جدول باشد")

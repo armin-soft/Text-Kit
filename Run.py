@@ -30,7 +30,9 @@ BOLD, DIM, RESET = "\033[1m", "\033[2m", "\033[0m"
 GREEN, RED, CYAN, YELLOW = "\033[32m", "\033[31m", "\033[36m", "\033[33m"
 
 def _color(text: str, code: str) -> str:
-    return text if os.environ.get("NO_COLOR") else f"{code}{text}{RESET}"
+    if "NO_COLOR" in os.environ or not sys.stdout.isatty():
+        return text
+    return f"{code}{text}{RESET}"
 
 def ok(msg: str) -> None:
     print(_color("✔ ", GREEN) + msg)
@@ -48,7 +50,7 @@ def _bin(name: str) -> Path:
 def run(cmd: list[str]) -> int:
     try:
         return subprocess.call(cmd)
-    except FileNotFoundError:
+    except OSError:
         return 1
 
 def python_ok() -> bool:
@@ -61,7 +63,7 @@ def banner() -> None:
     print(_color("╭" + "─" * 64 + "╮", CYAN))
     print(
         _color("│", CYAN)
-        + _color("       T E X T K I T   1 4 . 0".center(64), BOLD)
+        + _color("       T E X T K I T   1 . 0 . 0".center(64), BOLD)
         + _color("│", CYAN)
     )
     print(
@@ -83,7 +85,7 @@ def menu_text() -> str:
   {_color("[2]", CYAN)} Capabilities & coverage         stats and tool list
   {_color("── Automation " + "─" * 52, DIM)}
   {_color("[3]", CYAN)} RUN ALL TOOLS — no backup       automatic, in place
-  {_color("[4]", CYAN)} RUN ALL TOOLS — with .bak       asks dry-run first
+  {_color("[4]", CYAN)} RUN ALL TOOLS — asks mode        dry-run / .bak / no backup
   {_color("── Single tools " + "─" * 50, DIM)}
   {_color("[5]", CYAN)} Invisible chars (keeps ZWNJ)    invisible junk cleanup
   {_color("[6]", CYAN)} Emoji spacing                   remove stray spaces
@@ -144,6 +146,8 @@ TOOLS = {
 
 def ask_path() -> str:
     raw = input("  Path to a file or folder [default: current folder]: ").strip() or "."
+    if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in "\"'":
+        raw = raw[1:-1]
     return str(Path(raw).expanduser())
 
 def ask_mode() -> str:
@@ -151,6 +155,8 @@ def ask_mode() -> str:
         input("  Mode: 1) dry run   2) apply + .bak backup   3) apply, no backup [1]: ").strip()
         or "1"
     )
+    if choice not in {"1", "2", "3"}:
+        warn(f"Invalid mode {choice!r} — using dry run")
     return {"2": "-b", "3": ""}.get(choice, "-n")
 
 def run_auto(path: str) -> int:
@@ -176,10 +182,14 @@ def run_auto(path: str) -> int:
         err("Finished with errors — see the log above")
     return rc
 
-def run_all(path: str) -> int:
+def run_all(path: str, extra_args: list[str] | None = None) -> int:
     if not Path(path).exists():
         err(f"Path does not exist: {path}")
         return 1
+    if extra_args:
+        return textkit("all", path, *extra_args)
+    if not sys.stdin.isatty():
+        return textkit("all", path, "-n")
     extra = ask_mode()
     return textkit("all", path, *([extra] if extra else []))
 
@@ -232,18 +242,24 @@ def main() -> int:
         return menu()
     head, rest = args[0], args[1:]
     if head in {"setup", "install"}:
+        if rest:
+            err("setup takes no arguments")
+            return 2
         return setup()
+    if head in {"auto", "nobackup", "all"} and rest and rest[0] in {"-h", "--help", "help"}:
+        print(__doc__)
+        return 0
     if head in {"auto", "nobackup"}:
         if len(rest) > 1:
             err("auto takes at most one path")
             return 2
         return run_auto(rest[0] if rest else ".")
     if head == "all":
-        if len(rest) > 1:
-            err("all takes at most one path")
-            return 2
-        return run_all(rest[0] if rest else ".")
+        return run_all(rest[0] if rest else ".", rest[1:])
     if head in {"clean", "uninstall"}:
+        if rest:
+            err("clean takes no arguments")
+            return 2
         return clean()
     if head in {"-h", "--help", "help"}:
         print(__doc__)

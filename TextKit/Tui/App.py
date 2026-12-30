@@ -9,9 +9,9 @@
 
 from __future__ import annotations
 
-import asyncio
+import difflib
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar
 
 from rich.text import Text
 from textual import on, work
@@ -44,6 +44,7 @@ from ..Core import (
     tool_names,
 )
 from ..Core.Result import FileResult, Outcome, Stats
+from ..Errors import TextKitError
 from ..Tools.Comments import spec_for
 
 CSS = """
@@ -64,9 +65,6 @@ Button.-primary { background: #6d28d9; }
 Button.-success { background: #15803d; }
 #status { height: auto; padding: 1; border-top: solid #26264a; color: #a5a5c0; }
 #diff { padding: 1 2; }
-.diff-add { color: #34d399; }
-.diff-del { color: #f87171; }
-.pill { background: #26264a; color: #c4b5fd; padding: 0 1; }
 """
 
 class TextKitApp(App[None]):
@@ -89,9 +87,15 @@ class TextKitApp(App[None]):
     def __init__(self, root: Path | None = None, *, dry_run: bool = False) -> None:
         super().__init__()
         self.root = (root or Path.cwd()).expanduser().resolve()
-        self.dry_run = dry_run
-        self.stats = Stats()
+        self._config_error = ""
+        try:
+            self._base_config = load_config(search_from=self.root)
+        except TextKitError as exc:
+            self._base_config = Config()
+            self._config_error = exc.message
+        self.dry_run = dry_run or self._base_config.dry_run
         self._results: dict[Path, FileResult] = {}
+        self._columns: list[Any] = []
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
@@ -106,8 +110,7 @@ class TextKitApp(App[None]):
                 )
                 yield Label("گزینه‌ها", classes="title")
                 yield Checkbox("حالت آزمایشی (بدون نوشتن)", self.dry_run, id="dry")
-                yield Checkbox("پشتیبان .bak", False, id="backup")
-                yield Label("", classes="muted")
+                yield Checkbox("پشتیبان .bak", self._base_config.backup, id="backup")
                 yield Label(f"ریشه:\n{self.root}", classes="muted", id="root-label")
                 with Vertical(id="actions"):
                     yield Button("اسکن فایل‌ها  [r]", id="scan", variant="primary")
@@ -125,59 +128,81 @@ class TextKitApp(App[None]):
     def on_mount(self) -> None:
         table = self.query_one("#files", DataTable)
         self._columns = table.add_columns("وضعیت", "فایل", "نوع", "تغییرات", "زمان")
-        self._set_status("آماده · برای اسکن کلید r را بزنید")
-        self.action_scan()
+        if self._config_error:
+            self._set_status(f"خطای پیکربندی: {self._config_error}")
+        else:
+            self._set_status("آماده · برای اسکن کلید r را بزنید")
+            self.action_scan()
 
-    def _selected_tool(self) -> Tool:
+    def _selected_tool(self) -> Tool | None:
         config = self._config()
+        if config is None:
+            return None
         name = str(self.query_one("#tool-select", Select).value)
         return create_chain(config) if name == "all" else create(name, config)
 
     def action_scan(self) -> None:
         if self.busy:
             return
-        self._scan_worker(self._selected_tool())
+        tool = self._selected_tool()
+        if tool is not None:
+            self._set_busy(True)
+            self._scan_worker(tool)
 
     @work(exclusive=True, thread=True)
     def _scan_worker(self, tool: Tool) -> None:
-        self.call_from_thread(self._set_busy, True)
-        files = discover_files([self.root], tool.config, tool)
+        try:
+            files = discover_files([self.root], tool.config, tool)
+        except OSError as exc:
+            self.call_from_thread(self._set_status, f"خطا در اسکن: {exc}")
+            return
+        finally:
+            self.call_from_thread(self._set_busy, False)
         self.call_from_thread(self._fill_table, files)
-        self.call_from_thread(self._set_busy, False)
         self.call_from_thread(self._set_status, f"{len(files)} فایل یافت شد · {tool.title}")
 
     def action_run(self) -> None:
         if self.busy:
             return
-        self._run_worker(self._selected_tool())
+        tool = self._selected_tool()
+        if tool is not None:
+            self._set_busy(True)
+            self._run_worker(tool)
 
     @work(exclusive=True, thread=True)
     def _run_worker(self, tool: Tool) -> None:
         import time
 
         started = time.perf_counter()
-        self.call_from_thread(self._set_busy, True)
-        files = discover_files([self.root], tool.config, tool)
+        try:
+            files = discover_files([self.root], tool.config, tool)
+        except OSError as exc:
+            self.call_from_thread(self._set_busy, False)
+            self.call_from_thread(self._set_status, f"خطا در اسکن: {exc}")
+            return
+        self.call_from_thread(self._fill_table, files)
         self.call_from_thread(self._set_status, f"در حال اجرای {tool.title} روی {len(files)} فایل…")
 
         stats = Stats()
-        for index, path in enumerate(files, start=1):
-            result = process_file(path, tool)
-            stats.add(result)
-            self.call_from_thread(self._update_row, path, result, index, len(files))
-        stats.duration_ms = (time.perf_counter() - started) * 1000
-        self.call_from_thread(self._finish, stats)
+        try:
+            for index, path in enumerate(files, start=1):
+                result = process_file(path, tool)
+                stats.add(result)
+                self.call_from_thread(self._update_row, path, result, index, len(files))
+        finally:
+            stats.duration_ms = (time.perf_counter() - started) * 1000
+            self.call_from_thread(self._finish, stats)
 
     def action_toggle_dry(self) -> None:
         checkbox = self.query_one("#dry", Checkbox)
         checkbox.value = not checkbox.value
+        self.dry_run = checkbox.value
 
-    def _config(self) -> Config:
-        try:
-            base = load_config(search_from=self.root)
-        except Exception:
-            base = Config()
-        return base.merged(
+    def _config(self) -> Config | None:
+        if self._config_error:
+            self._set_status(f"خطای پیکربندی: {self._config_error}")
+            return None
+        return self._base_config.merged(
             dry_run=self.query_one("#dry", Checkbox).value,
             backup=self.query_one("#backup", Checkbox).value,
         )
@@ -217,17 +242,19 @@ class TextKitApp(App[None]):
             Outcome.FAILED: "[red]✗[/]",
         }[result.outcome]
         key = str(path)
-        columns = getattr(self, "_columns", [])
+        columns = self._columns
         if len(columns) >= 5:
-            table.update_cell(key, columns[0], icon)
-            table.update_cell(
-                key, columns[3], str(result.changes) if result.changes else "-"
-            )
-            table.update_cell(key, columns[4], f"{result.duration_ms:.0f}ms")
+            try:
+                table.update_cell(key, columns[0], icon)
+                table.update_cell(
+                    key, columns[3], str(result.changes) if result.changes else "-"
+                )
+                table.update_cell(key, columns[4], f"{result.duration_ms:.0f}ms")
+            except Exception:
+                pass
         self._set_status(f"پردازش {index}/{total} · {path.name}")
 
     def _finish(self, stats: Stats) -> None:
-        self.stats = stats
         self._set_busy(False)
         mode = "آزمایشی" if self.query_one("#dry", Checkbox).value else "نوشتن"
         self._set_status(
@@ -268,12 +295,17 @@ class TextKitApp(App[None]):
         text = Text()
         text.append(f"{result.path}\n", style="bold #c4b5fd")
         text.append(f"{result.changes} تغییر\n\n", style="#a78bfa")
-        text.append("── قبل ──\n", style="dim")
-        for line in result.preview_before.splitlines():
-            text.append(f"- {line}\n", style="red")
-        text.append("\n── بعد ──\n", style="dim")
-        for line in result.preview_after.splitlines():
-            text.append(f"+ {line}\n", style="green")
+        if result.preview_before == result.preview_after:
+            text.append("بدون تغییر\n", style="dim")
+            return text
+        for line in difflib.unified_diff(
+            result.preview_before.splitlines(),
+            result.preview_after.splitlines(),
+            lineterm="",
+            n=3,
+        ):
+            style = "green" if line.startswith("+") else "red" if line.startswith("-") else "dim"
+            text.append(f"{line}\n", style=style)
         return text
 
     @on(Select.Changed, "#tool-select")
@@ -290,10 +322,6 @@ class TextKitApp(App[None]):
         self.action_run()
 
     async def action_quit(self) -> None:
-        await asyncio.sleep(0)
         self.exit()
 
-def main() -> None:  # pragma: no cover
-    TextKitApp().run()
-
-__all__ = ["TextKitApp", "main"]
+__all__ = ["TextKitApp"]
