@@ -21,8 +21,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 VENV = HERE / ".venv"
-PYPROJECT = HERE / "pyproject.toml"
-STAMP = VENV / ".pyproject.stamp"
+REQUIREMENTS = HERE / "Requirements.txt"
+STAMP = VENV / ".requirements.stamp"
 MIN = (3, 11)
 
 RULE = "─" * 66
@@ -57,7 +57,7 @@ def python_ok() -> bool:
     return sys.version_info >= MIN
 
 def banner() -> None:
-    installed = _bin("textkit").exists()
+    installed = _bin("python").exists() and STAMP.exists()
     state = "ready" if installed else "not installed"
     print()
     print(_color("╭" + "─" * 64 + "╮", CYAN))
@@ -107,25 +107,25 @@ def setup() -> int:
         if run([sys.executable, "-m", "venv", str(VENV)]) != 0:
             err("Could not create the virtual environment")
             return 1
-    print("• Installing dependencies (pyproject.toml: typer · rich · textual · regex · charset-normalizer)…")
+    print("• Installing dependencies (Requirements.txt: typer · rich · textual · regex · charset-normalizer)…")
     pip = str(_bin("pip"))
     if run([pip, "install", "-q", "--upgrade", "pip"]) != 0:
         warn("pip upgrade failed — continuing with the existing pip")
-    if run([pip, "install", "-q", "-e", str(HERE)]) != 0:
+    if run([pip, "install", "-q", "-r", str(REQUIREMENTS)]) != 0:
         err("Dependency installation failed")
         return 1
-    shutil.copyfile(PYPROJECT, STAMP)
+    shutil.copyfile(REQUIREMENTS, STAMP)
     ok("Ready — launch with: python Run.py")
     return 0
 
 def ensure() -> bool:
-    if _bin("textkit").exists():
+    if _bin("python").exists() and STAMP.exists():
         try:
-            stale = not STAMP.exists() or STAMP.read_bytes() != PYPROJECT.read_bytes()
+            stale = STAMP.read_bytes() != REQUIREMENTS.read_bytes()
         except OSError:
-            stale = False
+            stale = True
         if stale:
-            print("• pyproject.toml changed — updating dependencies…")
+            print("• Requirements.txt changed — updating dependencies…")
             if setup() != 0:
                 warn("Auto-update failed — continuing with the existing environment")
         return True
@@ -135,7 +135,14 @@ def ensure() -> bool:
 def textkit(*args: str) -> int:
     if not ensure():
         return 1
-    return run([str(_bin("textkit")), *args])
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(HERE) + os.pathsep + env.get("PYTHONPATH", "")
+    try:
+        return subprocess.call(
+            [str(_bin("python")), "-m", "TextKit.Cli", *args], cwd=HERE, env=env
+        )
+    except OSError:
+        return 1
 
 TOOLS = {
     "[5]": "zwnj",
