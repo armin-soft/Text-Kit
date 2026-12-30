@@ -10,7 +10,9 @@
 * حالت پیش‌فرض `ALL` است: کامنت‌های انتهای خط (inline) هم حذف می‌شوند؛
   حالت `FULL_LINE` فقط با انتخاب صریح کاربر فعال می‌شود.
 * دایرکتیوهای عملکردی ابزارها (noqa، type: ignore، eslint-disable،
-  @ts-ignore، shellcheck، go:build، SPDX، modeline و مشابه) حذف نمی‌شوند،
+  @ts-ignore، shellcheck، go:build، SPDX، modeline، کامنت‌های جادویی
+  باندلرها مثل turbopackIgnore/webpackIgnore/@vite-ignore و مشابه)
+  حذف نمی‌شوند،
   چون حذفشان رفتار لینتر/کامپایلر را تغییر می‌دهد.
 * پوسته: `#` تنها وقتی کامنت است که آغازگر واژه باشد؛ `${#var}`، `$#` و
   بدنهٔ heredoc هرگز کامنت حساب نمی‌شوند.
@@ -582,16 +584,20 @@ def _find_comment_spans_shell(text: str) -> list[Span]:
     """اسکنر مخصوص پوسته.
 
     در پوسته، `#` تنها وقتی کامنت است که آغازگر یک واژه باشد: ابتدای خط یا
-    بعد از فاصله/تب/`;`/`|`/`&`/`(`/`)`. بنابراین `$#` و `${#var}` کامنت نیستند
-    و `${…}` همیشه تا `}` تطبیقی لفظی است (`${var#pat}` امن می‌ماند). نقل‌قولهای
-    تکی/دوتایی، بک‌تیک و `$(( ))` به‌صورت لفظی پیمایش می‌شوند و بدنهٔ heredoc
-    (تا خط terminator) کلاً دست‌نخورده است.
+    بعد از فاصله/تب یا عملگر (`;`، `&`، `|`، `(`، `)`، `<`، `>`). بنابراین
+    `$#`، `${#var}`، `${var#pat}`، `foo#bar`، `x=1#v` و `#` داخل regex در
+    `[[ … =~ ^(#|$) ]]` کامنت نیستند: پرانتزِ وسط واژه (regex/extglob) آغاز
+    واژه نمی‌سازد و داخل `[[ ]]` و `(( ))` هم `#` چسبیده به واژه لفظی است.
+    نقل‌قولهای تکی/دوتایی، بک‌تیک و `$(( ))` به‌صورت لفظی پیمایش می‌شوند و
+    بدنهٔ heredoc (تا خط terminator) کلاً دست‌نخورده است.
     """
     spans: list[Span] = []
     stack: list[str] = []
     pending_heredocs: list[str] = []
     active_heredoc: str | None = None
-    prev = ""
+    word_start = True
+    cond_depth = 0
+    prev_char = ""
     i, n = 0, len(text)
 
     while i < n:
@@ -605,13 +611,15 @@ def _find_comment_spans_shell(text: str) -> list[Span]:
             if candidate == active_heredoc or candidate.lstrip("\t") == active_heredoc:
                 active_heredoc = pending_heredocs.pop(0) if pending_heredocs else None
             i = n if line_end == -1 else line_end + 1
-            prev = ""
+            word_start = True
+            prev_char = ""
             continue
 
         if top == "'":
             if ch == "'":
                 stack.pop()
-                prev = ch
+                word_start = False
+                prev_char = ch
             i += 1
             continue
 
@@ -621,7 +629,8 @@ def _find_comment_spans_shell(text: str) -> list[Span]:
                 continue
             if ch == '"':
                 stack.pop()
-                prev = ch
+                word_start = False
+                prev_char = ch
                 i += 1
                 continue
             if text.startswith(("${", "$("), i):
@@ -632,7 +641,8 @@ def _find_comment_spans_shell(text: str) -> list[Span]:
                 stack.append("`")
                 i += 1
                 continue
-            prev = "" if ch == "\n" else ch
+            if ch == "\n":
+                word_start = True
             i += 1
             continue
 
@@ -642,39 +652,53 @@ def _find_comment_spans_shell(text: str) -> list[Span]:
                 continue
             if ch == "`":
                 stack.pop()
-                prev = ch
+                word_start = False
+                prev_char = ch
             i += 1
             continue
 
         if ch == "\\":
             nxt = text[i + 1] if i + 1 < n else ""
-            prev = "" if nxt in ("", "\n") else nxt
+            if nxt not in ("", "\n"):
+                word_start = False
+                prev_char = nxt
             i += 2
             continue
         if ch == "\n":
-            prev = ""
+            word_start = True
+            prev_char = ""
             i += 1
             if pending_heredocs and active_heredoc is None:
                 active_heredoc = pending_heredocs.pop(0)
             continue
 
-        if ch == "#" and top != "${" and prev in ("", " ", "\t", ";", "|", "&", "(", ")"):
+        if ch == "#" and top != "${" and word_start:
             end = _line_end(text, i)
             spans.append((i, end))
             i = end
-            prev = ""
+            word_start = True
+            prev_char = ""
+            continue
+
+        if ch in " \t\r":
+            word_start = True
+            prev_char = ch
+            i += 1
             continue
 
         if ch == "'":
             stack.append("'")
+            word_start = False
             i += 1
             continue
         if ch == '"':
             stack.append('"')
+            word_start = False
             i += 1
             continue
         if ch == "`":
             stack.append("`")
+            word_start = False
             i += 1
             continue
 
@@ -688,38 +712,96 @@ def _find_comment_spans_shell(text: str) -> list[Span]:
                     depth -= 1
                 j += 1
             i = j
-            prev = ")"
+            word_start = False
+            prev_char = ")"
+            continue
+
+        if (
+            cond_depth == 0
+            and word_start
+            and top in ("", "$(")
+            and text.startswith("((", i)
+        ):
+            depth = 2
+            j = i + 2
+            while j < n and depth:
+                if text[j] == "(":
+                    depth += 1
+                elif text[j] == ")":
+                    depth -= 1
+                j += 1
+            i = j
+            word_start = True
+            prev_char = ")"
             continue
 
         if text.startswith(("${", "$("), i):
             stack.append(text[i : i + 2])
+            word_start = False
+            i += 2
+            continue
+
+        if (
+            cond_depth == 0
+            and word_start
+            and top in ("", "$(")
+            and text.startswith("[[", i)
+            and i + 2 < n
+            and text[i + 2] in " \t(!"
+        ):
+            cond_depth = 1
+            word_start = False
+            prev_char = "["
+            i += 2
+            continue
+
+        if (
+            cond_depth > 0
+            and text.startswith("]]", i)
+            and prev_char in (" ", "\t", ")", "")
+        ):
+            cond_depth = 0
+            word_start = True
+            prev_char = "]"
             i += 2
             continue
 
         if ch == "$":
-            prev = "$"
+            word_start = False
+            prev_char = "$"
             i += 1
             continue
 
         if ch == "(":
-            stack.append("(")
-            prev = "("
+            if cond_depth > 0:
+                word_start = False
+                stack.append("(w")
+            elif word_start or prev_char in ("=", "<", ">", "|", "&", ";"):
+                stack.append("(")
+                word_start = True
+            else:
+                stack.append("(w")
+                word_start = False
+            prev_char = "("
             i += 1
             continue
-        if ch == ")" and top in ("(", "$("):
+        if ch == ")" and top in ("(", "(w", "$("):
             stack.pop()
-            prev = ")"
+            word_start = top == "(" and cond_depth == 0
+            prev_char = ")"
             i += 1
             continue
         if ch == "}" and top == "${":
             stack.pop()
-            prev = "}"
+            word_start = False
+            prev_char = "}"
             i += 1
             continue
 
         if ch == "<" and top in ("", "$(") and text.startswith("<<", i):
             if text.startswith("<<<", i):
-                prev = "<"
+                word_start = True
+                prev_char = "<"
                 i += 3
                 continue
             j = i + 2
@@ -733,7 +815,7 @@ def _find_comment_spans_shell(text: str) -> list[Span]:
                 if close != -1:
                     term = text[j + 1 : close]
                     i = close + 1
-                    prev = text[j]
+                    prev_char = text[j]
             else:
                 k = j
                 while k < n and (text[k].isalnum() or text[k] in "_.-"):
@@ -741,15 +823,34 @@ def _find_comment_spans_shell(text: str) -> list[Span]:
                 if k > j:
                     term = text[j:k]
                     i = k
-                    prev = text[k - 1]
+                    prev_char = text[k - 1]
             if term:
                 pending_heredocs.append(term)
+                word_start = False
                 continue
-            prev = "<"
+            word_start = True
+            prev_char = "<"
             i += 2
             continue
 
-        prev = ch
+        if ch in ";&|<>":
+            word_start = cond_depth == 0
+            prev_char = ch
+            i += 1
+            continue
+        if ch == ")":
+            word_start = cond_depth == 0
+            prev_char = ch
+            i += 1
+            continue
+        if ch == "}":
+            word_start = cond_depth == 0
+            prev_char = ch
+            i += 1
+            continue
+
+        word_start = False
+        prev_char = ch
         i += 1
 
     return spans
@@ -1331,9 +1432,15 @@ _DIRECTIVE_RE = re.compile(
     r"^(?:"
     r"noqa\b|nosec\b|nosemgrep\b|type:\s*(?:ignore\b|\S)|pragma:|fmt:|yapf:|isort:|"
     r"mypy:|pyright:|pytype:|pylint:|flake8:|ruff:|coverage:|cspell:|spellchecker:|"
-    r"eslint-(?:disable|enable)\b|@?ts-(?:ignore|expect-error|nocheck|check)\b|@?flow\b|"
-    r"prettier-ignore\b|stylelint-(?:disable|enable)\b|tslint:(?:disable|enable)\b|"
-    r"deno-lint-ignore\b|biome-ignore\b|oxlint-|markdownlint-(?:disable|enable|configure)\b|"
+    r"eslint(?:-(?:disable|enable|env)\b|\s|:)|@?ts-(?:ignore|expect-error|nocheck|check)\b|"
+    r"@?(?:no)?flow\b|prettier-ignore\b|stylelint-(?:disable|enable)\b|"
+    r"tslint:(?:disable|enable)\b|deno-lint-ignore\b|biome-ignore\b|oxlint-|"
+    r"markdownlint-(?:disable|enable|configure)\b|global\b|exported\b|"
+    r"(?:turbopackIgnore|webpack(?:Ignore|ChunkName|Prefetch|Preload|Mode|Include|"
+    r"Exclude|Exports|FetchPriority)|vite-ignore|__PURE__|__NO_SIDE_EFFECTS__)"
+    r"(?=\s*(?::|\*/|$))|(?:istanbul|c8|v8)\s+ignore\b|node:coverage\b|"
+    r"sourceMappingURL=|sourceURL=|jest-environment\b|vitest-environment\b|"
+    r"jsx(?:ImportSource|Runtime|Frag)?\b|"
     r"ignore:|ignore_for_file:|go:(?:generate|build|embed|linkname)\b|\+build\b|"
     r"export\s+[A-Z_]|shellcheck\b|hadolint\s+ignore\b|yamllint\b|ansible-lint\b|"
     r"checkov:skip\b|tfsec:ignore\b|trivy:ignore\b|gitleaks:allow\b|"
