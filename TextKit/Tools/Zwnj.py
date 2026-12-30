@@ -31,7 +31,7 @@ _ZWNJ_PATTERN = re.compile(rf"([ \t]?){ZWNJ}+([ \t]?)")
 _PURE_INVISIBLE = re.compile(f"[{ZWSP}{WORD_JOINER}{LRM}{RLM}{BOM}]")
 
 class ZwnjMode(StrEnum):
-    PRESERVE = "preserve"  # پیش‌فرض: نیم‌فاصلهٔ فارسی دست‌نخورده
+    PRESERVE = "preserve"
     SPACE = "space"
     REMOVE = "remove"
     NARROW = "narrow"

@@ -62,7 +62,7 @@ class Config:
     excluded_dirs: frozenset[str] = DEFAULT_EXCLUDED_DIRS
     excluded_files: frozenset[str] = DEFAULT_EXCLUDED_FILES
     encodings: tuple[str, ...] = ("utf-8", "utf-8-sig", "cp1256", "cp1252", "latin-1")
-    workers: int = 0  # 0 = خودکار بر اساس CPU
+    workers: int = 0
     chunk_size: int = 65_536
     dry_run: bool = False
     backup: bool = False

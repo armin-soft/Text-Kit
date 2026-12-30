@@ -190,7 +190,7 @@ def blank_lines_cmd(
 @app.command("comments")
 def comments_cmd(
     roots: Annotated[list[Path] | None, typer.Argument(help=ROOT_HELP)] = None,
-    mode: Annotated[CommentMode, typer.Option("--mode", "-m")] = CommentMode.FULL_LINE,
+    mode: Annotated[CommentMode, typer.Option("--mode", "-m")] = CommentMode.ALL,
     keep_docstrings: Annotated[bool, typer.Option("--keep-docstrings/--drop-docstrings")] = True,
     dry_run: Annotated[bool, typer.Option("--dry-run", "-n")] = False,
     backup: Annotated[bool, typer.Option("--backup", "-b")] = False,

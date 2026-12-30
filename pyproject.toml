@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "textkit"
-version = "13.1.0"
+version = "13.2.0"
 description = "TextKit — ابزارهای مدرن پاک‌سازی متن و کد (ZWNJ، ایموجی، خط خالی، کامنت)"
 readme = "README.md"
 requires-python = ">=3.11"

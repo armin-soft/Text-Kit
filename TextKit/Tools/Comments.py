@@ -9,6 +9,11 @@
 * شبیه‌سازی رشته‌ها: `"`, `'`, `` ` ``, triple-quote، escape، template `${}`،
   رشته‌های خام و f-string.
 * `#!` (shebang) و کوکی کدگذاری پایتون هرگز حذف نمی‌شوند.
+* حالت پیش‌فرض `ALL` است: کامنت‌های انتهای خط (inline) هم حذف می‌شوند؛
+  حالت `FULL_LINE` فقط با انتخاب صریح کاربر فعال می‌شود.
+* دایرکتیوهای عملکردی ابزارها (noqa، type: ignore، nosec، eslint-disable،
+  @ts-ignore، // ignore:، go:build و مشابه) حذف نمی‌شوند، چون حذفشان
+  رفتار لینتر/کامپایلر را تغییر می‌دهد.
 * پوسته (bash/sh/zsh/…): `#` تنها وقتی کامنت است که «آغازگر واژه» باشد؛
   `${#var}`، `$#`، `${var#pat}` و بدنهٔ heredoc هرگز کامنت حساب نمی‌شوند.
 * پلتفرم‌ها: PowerShell (`<# #>` و `#` و حفظ `#Requires`)، Batch، AutoHotkey
@@ -34,8 +39,8 @@ from ..Core.Tool import Tool, TransformResult
 Span = tuple[int, int]
 
 class CommentMode(StrEnum):
-    FULL_LINE = "full-line"  # فقط خطوطی که کامنت خالص‌اند
-    ALL = "all"  # کامنت‌های انتهای خط هم حذف شوند
+    FULL_LINE = "full-line"
+    ALL = "all"
 
 @dataclass(frozen=True, slots=True)
 class LangSpec:
@@ -350,10 +355,10 @@ def _find_comment_spans_shell(text: str) -> list[Span]:
     (تا خط terminator) کلاً دست‌نخورده است.
     """
     spans: list[Span] = []
-    stack: list[str] = []             # "'", '"', "${", "$(", "("
-    pending_heredocs: list[str] = []  # terminatorهایی که از خط بعدی منتظرند
+    stack: list[str] = []
+    pending_heredocs: list[str] = []
     active_heredoc: str | None = None
-    prev = ""                         # آخرین نویسهٔ زمینهٔ عادی در این خط ("" = ابتدای خط)
+    prev = ""
     i, n = 0, len(text)
 
     while i < n:
@@ -478,7 +483,7 @@ def _find_comment_spans_shell(text: str) -> list[Span]:
             continue
 
         if ch == "<" and top in ("", "$(") and text.startswith("<<", i):
-            if text.startswith("<<<", i):  # herestring، نه heredoc
+            if text.startswith("<<<", i):
                 prev = "<"
                 i += 3
                 continue
@@ -488,7 +493,7 @@ def _find_comment_spans_shell(text: str) -> list[Span]:
             while j < n and text[j] in " \t":
                 j += 1
             term = ""
-            if j < n and text[j] in "'\"\\":  # نقل‌قول دور delimiter
+            if j < n and text[j] in "'\"\\":
                 close = text.find(text[j], j + 1)
                 if close != -1:
                     term = text[j + 1 : close]
@@ -524,7 +529,7 @@ def find_comment_spans(text: str, spec: LangSpec) -> list[Span]:
     if spec is SHELL:
         return _find_comment_spans_shell(text)
     spans: list[Span] = []
-    prev = ""  # آخرین نویسهٔ زمینهٔ عادی در خط جاری ("" = ابتدای خط)
+    prev = ""
     boundary = ("", " ", "\t")
     i, n = 0, len(text)
 
@@ -738,7 +743,7 @@ def strip_python(
     except (tokenize.TokenError, IndentationError, SyntaxError):
         return apply_spans(
             text,
-            find_comment_spans(text, PYTHON),
+            _drop_directive_spans(text, find_comment_spans(text, PYTHON)),
             mode=mode,
             drop_empty_lines=drop_empty_lines,
             protected_lines=frozenset(_header_lines_fallback(text)),
@@ -776,11 +781,37 @@ def strip_python(
 
     return apply_spans(
         text,
-        sorted(set(spans)),
+        _drop_directive_spans(text, sorted(set(spans))),
         mode=mode,
         drop_empty_lines=drop_empty_lines,
         protected_lines=frozenset(protected),
     )
+
+_DIRECTIVE_RE = re.compile(
+    r"^(?:"
+    r"noqa\b|nosec\b|nosemgrep\b|type:\s*ignore\b|pragma:|fmt:|yapf:|isort:|"
+    r"mypy:|pyright:|pylint:|flake8:|ruff:|coverage:|cspell:|spellchecker:|"
+    r"eslint-(?:disable|enable)\b|@ts-(?:ignore|expect-error|nocheck)\b|"
+    r"prettier-ignore\b|stylelint-(?:disable|enable)\b|tslint:(?:disable|enable)\b|"
+    r"ignore:|ignore_for_file:|go:(?:generate|build|embed|linkname)\b|\+build\b|"
+    r"export\s+[A-Z_]|shellcheck\b|clang-format\s+(?:off|on)\b|NOLINT\b|"
+    r"IWYU\s+pragma\b|cppcheck-suppress\b|rubocop:(?:disable|enable)\b|"
+    r"frozen_string_literal:|shareable_constant_value:|"
+    r"swiftlint:(?:disable|enable)\b|ktlint-(?:disable|enable)\b|"
+    r"phpstan-ignore\b|psalm-suppress\b|"
+    r"Code generated\b.*\bDO NOT EDIT\b"
+    r")",
+    re.IGNORECASE,
+)
+_COMMENT_PREFIX_RE = re.compile(r"^[\s#/*;%\-<!]+")
+
+def is_functional_directive(comment_text: str) -> bool:
+    """آیا این کامنت دایرکتیو عملکردی ابزارهاست و باید بماند؟"""
+    body = _COMMENT_PREFIX_RE.sub("", comment_text, count=1)
+    return bool(_DIRECTIVE_RE.match(body))
+
+def _drop_directive_spans(text: str, spans: list[Span]) -> list[Span]:
+    return [span for span in spans if not is_functional_directive(text[span[0] : span[1]])]
 
 _TS_DIRECTIVE = re.compile(r"\s*///\s*<(?:reference|amd-module|amd-dependency|lib-reference)\b")
 _TS_SUFFIXES = frozenset({".ts", ".tsx", ".mts", ".cts"})
@@ -830,7 +861,7 @@ class CommentTool(Tool):
         self,
         config: Config | None = None,
         *,
-        mode: CommentMode = CommentMode.FULL_LINE,
+        mode: CommentMode = CommentMode.ALL,
         keep_docstrings: bool = True,
         drop_empty_lines: bool = True,
     ) -> None:
@@ -857,7 +888,7 @@ class CommentTool(Tool):
         else:
             cleaned, changes = apply_spans(
                 text,
-                find_comment_spans(text, spec),
+                _drop_directive_spans(text, find_comment_spans(text, spec)),
                 mode=self.mode,
                 drop_empty_lines=self.drop_empty_lines,
                 protected_lines=_protected_directive_lines(text, path),

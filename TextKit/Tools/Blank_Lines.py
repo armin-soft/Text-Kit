@@ -32,8 +32,8 @@ _HTML_PRE_OPEN = re.compile(r"<(?:pre|code|textarea)\b[^>]*>", re.IGNORECASE)
 _HTML_PRE_CLOSE = re.compile(r"</(?:pre|code|textarea)\s*>", re.IGNORECASE)
 
 class BlankLineMode(StrEnum):
-    COLLAPSE = "collapse"  # حداکثر N خط خالی پشت‌سرهم
-    REMOVE_ALL = "remove-all"  # همه خطوط خالی حذف شوند
+    COLLAPSE = "collapse"
+    REMOVE_ALL = "remove-all"
 
 def iter_lines(text: str) -> Iterator[str]:
     """خط‌ها را با پایان‌خط اصلی‌شان تقسیم می‌کند."""

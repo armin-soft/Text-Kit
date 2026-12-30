@@ -16,7 +16,7 @@ from TextKit.Tools.Emoji import EmojiSpacingTool
 from TextKit.Tools.Zwnj import ZwnjMode, ZwnjTool
 
 def test_version() -> None:
-    assert TextKit.__version__ == "13.1.0"
+    assert TextKit.__version__ == "13.2.0"
 
 def test_registry_has_four_tools() -> None:
     assert set(tool_names()) == {"zwnj", "emoji", "blank-lines", "comments"}
@@ -26,14 +26,13 @@ def test_create_all() -> None:
     assert len(tools) == 4
 
 def test_zwnj_preserves_persian_half_space() -> None:
-    # با escape نوشته می‌شود تا اجرای خودِ ابزار روی این مخزن، تست را خراب نکند
     text = "می\u200cخواهم می\u200cکند"
     result = ZwnjTool().transform(text)
     assert result.changes == 0
     assert result.text == text
 
 def test_zwnj_removes_only_invisible_characters() -> None:
-    result = ZwnjTool().transform("a\u200bb")  # U+200B ZWSP
+    result = ZwnjTool().transform("a\u200bb")
     assert result.changes == 1
     assert result.text == "ab"
 
@@ -48,8 +47,6 @@ def test_emoji_keeps_single_spaces() -> None:
     assert result.text == caption
 
 def test_emoji_collapses_extra_spaces() -> None:
-    # ورودی در زمان اجرا ساخته می‌شود تا literal دوفاصله‌ای در سورس نباشد؛
-    # وگرنه اجرای خودِ textkit روی این مخزن، رشتهٔ تست را جمع می‌کند!
     double_spaced = " ".join(["سلام", "", "😀", "", "دنیا"])
     assert double_spaced.count(" ") == 4
     result = EmojiSpacingTool().transform(double_spaced)
@@ -65,12 +62,12 @@ def test_comments_python() -> None:
     source = "x = 1  # comment\n# full line\ny = '# not a comment'\n"
     result = CommentTool().transform(source, Path("x.py"))
     assert "# full line" not in result.text
-    assert "x = 1  # comment" in result.text
+    assert "# comment" not in result.text
+    assert "x = 1" in result.text
     assert "'# not a comment'" in result.text
-    result_all = CommentTool(mode=CommentMode.ALL).transform(source, Path("x.py"))
-    assert "# comment" not in result_all.text
-    assert "x = 1" in result_all.text
-    assert "'# not a comment'" in result_all.text
+    result_full = CommentTool(mode=CommentMode.FULL_LINE).transform(source, Path("x.py"))
+    assert "# full line" not in result_full.text
+    assert "x = 1  # comment" in result_full.text
 
 def test_comments_shell_is_safe() -> None:
     source = "#!/bin/bash\necho ${#v}\necho $#\nx=\"${v#a}\"\n# real comment\necho done\n"
